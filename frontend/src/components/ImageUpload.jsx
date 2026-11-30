@@ -1,7 +1,49 @@
 import { useEffect, useState } from "react";
-import { ImagePlus, Loader2, X, Maximize2 } from "lucide-react";
+import { Camera, ImagePlus, Loader2, X, Maximize2 } from "lucide-react";
 import api from "@/lib/api";
 import { toast } from "sonner";
+
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const COMPRESS_OVER_BYTES = 1.2 * 1024 * 1024;
+const MAX_DIMENSION = 1800;
+
+async function loadBitmap(file) {
+  if (typeof createImageBitmap === "function") {
+    try { return await createImageBitmap(file); } catch { /* Safari bazı sürümlerde desteklemez */ }
+  }
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Görsel okunamadı")); };
+    image.src = url;
+  });
+}
+
+/** Telefon kamerasıyla çekilen büyük fotoğrafları yükleme sınırına sığdırır. */
+async function prepareImage(file) {
+  if (file.size <= COMPRESS_OVER_BYTES) return file;
+  try {
+    const source = await loadBitmap(file);
+    const width = source.width || source.naturalWidth;
+    const height = source.height || source.naturalHeight;
+    if (!width || !height) return file;
+    const scale = Math.min(1, MAX_DIMENSION / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return file;
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    const mime = file.type === "image/png" ? "image/png" : "image/jpeg";
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, mime, 0.86));
+    if (!blob || blob.size >= file.size) return file;
+    const extension = mime === "image/png" ? ".png" : ".jpg";
+    return new File([blob], file.name.replace(/\.[^.]+$/, "") + extension, { type: mime });
+  } catch {
+    return file;
+  }
+}
 
 export function ImageLightbox({ src, alt = "Görsel", children }) {
   const [open, setOpen] = useState(false);
@@ -33,21 +75,33 @@ export default function ImageUpload({ value, onChange, label = "Görsel" }) {
   const [uploading, setUploading] = useState(false);
   const onFile = async (event) => {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) return;
     if (!file.type.startsWith("image/")) return toast.error("Lütfen bir görsel dosyası seçin");
-    if (file.size > 5 * 1024 * 1024) return toast.error("Görsel boyutu en fazla 5 MB olabilir");
     setUploading(true);
     try {
-      const data = new FormData(); data.append("file", file);
+      const prepared = await prepareImage(file);
+      if (prepared.size > MAX_UPLOAD_BYTES) return toast.error("Görsel boyutu en fazla 5 MB olabilir");
+      const data = new FormData(); data.append("file", prepared);
       const response = await api.post("/images/upload", data, { headers: { "Content-Type": "multipart/form-data" } });
       onChange(response.data.image_url); toast.success("Görsel yüklendi");
     } catch (error) { toast.error(error.response?.data?.detail || "Görsel yüklenemedi"); }
-    finally { setUploading(false); event.target.value = ""; }
+    finally { setUploading(false); }
   };
+  const disabled = uploading;
   return <div>
     <label className="block text-sm font-black text-slate-800 mb-2">{label}</label>
-    <div className="flex items-center gap-3">
-      <label className="inline-flex items-center gap-2 px-4 h-11 rounded-lg bg-slate-900 hover:bg-slate-700 text-white font-black cursor-pointer">{uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}{uploading ? "Yükleniyor..." : "Görsel seç"}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={onFile} className="hidden" /></label>
+    <div className="flex flex-wrap items-center gap-3">
+      <label className={`inline-flex items-center gap-2 px-4 h-11 rounded-lg font-black cursor-pointer ${disabled ? "bg-slate-400 text-white" : "bg-slate-900 hover:bg-slate-700 text-white"}`}>
+        {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
+        {uploading ? "Yükleniyor..." : "Galeriden Seç"}
+        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={onFile} disabled={disabled} className="hidden" />
+      </label>
+      <label className={`inline-flex items-center gap-2 px-4 h-11 rounded-lg font-black cursor-pointer ${disabled ? "bg-slate-400 text-white" : "bg-cyan-700 hover:bg-cyan-600 text-white"}`}>
+        {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
+        Kameradan Çek
+        <input type="file" accept="image/*" capture="environment" onChange={onFile} disabled={disabled} className="hidden" />
+      </label>
       {value && <div className="relative group w-16 h-16 rounded-lg overflow-hidden border-2 border-slate-300 bg-slate-100">
         <ImageLightbox src={value} alt={label}><img src={value} alt={label} className="w-full h-full object-cover" /></ImageLightbox>
         <button type="button" onClick={() => onChange("")} className="absolute top-0 right-0 hidden group-hover:flex bg-red-700 text-white rounded-bl p-1" aria-label="Görseli kaldır"><X className="w-3 h-3" /></button>
