@@ -4698,6 +4698,10 @@ async def cron_daily_digest(request: Request):
     secret = os.environ.get("CRON_SECRET", "")
     if secret and request.headers.get("authorization") != f"Bearer {secret}":
         raise HTTPException(status_code=401, detail="Yetkisiz istek")
+    # Günlük özet e-postası istenmediğinde DISABLE_DAILY_DIGEST=1 ile sessizce atlanır.
+    if os.environ.get("DISABLE_DAILY_DIGEST", "").lower() in {"1", "true", "yes"}:
+        logger.info("Daily digest skipped by DISABLE_DAILY_DIGEST")
+        return {"ok": True, "skipped": True, "reason": "DISABLE_DAILY_DIGEST"}
     await send_daily_digest()
     return {"ok": True}
 
@@ -4712,6 +4716,9 @@ async def start_scheduler():
     # özeti birden çok kez gönderebilir; bu yüzden orada kapatılır.
     if os.environ.get("DISABLE_SCHEDULER", "").lower() in {"1", "true", "yes"}:
         logger.info("Scheduler disabled by DISABLE_SCHEDULER")
+        return
+    if os.environ.get("DISABLE_DAILY_DIGEST", "").lower() in {"1", "true", "yes"}:
+        logger.info("Daily digest scheduler disabled by DISABLE_DAILY_DIGEST")
         return
     if _scheduler is None:
         _scheduler = AsyncIOScheduler(timezone=TR_TZ)
