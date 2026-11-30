@@ -686,10 +686,16 @@ async def startup():
             })
             logger.info(f"Admin seeded: {admin_email}")
         else:
-            update = {"role": "admin"}
-            if not verify_password(admin_pw, existing.get("password_hash", "")):
+            # Kullanıcı bir kez oluşturulduktan sonra şifresi ASLA ortam değişkeninden
+            # geri yazılmaz; aksi hâlde her soğuk başlangıçta kullanıcının kendi
+            # belirlediği şifre silinip eski ADMIN_PASSWORD'e dönülüyordu.
+            update = {}
+            if existing.get("role") != "admin":
+                update["role"] = "admin"
+            if not existing.get("password_hash"):
                 update["password_hash"] = hash_password(admin_pw)
-            await db.users.update_one({"email": admin_email}, {"$set": update})
+            if update:
+                await db.users.update_one({"email": admin_email}, {"$set": update})
 
     if await db.products.count_documents({}) == 0:
         # Guard: only auto-seed sample data if never seeded before. After wipe-all
@@ -933,18 +939,12 @@ async def change_password(body: ChangePasswordIn, user=Depends(get_current_user)
                               {"$set": {"password_hash": hash_password(body.new_password)}})
     return {"ok": True, "message": "Şifreniz güncellendi"}
 
-    class AdminResetPasswordIn(BaseModel):
-        user_id: str
-        new_password: str = Field(min_length=6)
 
-@api.get("/admin/users")
-async def admin_list_users(user=Depends(require_admin)):
-        return await db.users.find(
-            {}, {"_id": 0, "password_hash": 0}
-        ).sort("name", 1).to_list(1000)
 class AdminResetPasswordIn(BaseModel):
     user_id: str
     new_password: str = Field(min_length=6)
+
+
 @api.get("/admin/users")
 async def admin_list_users(user=Depends(require_admin)):
     return await db.users.find(
