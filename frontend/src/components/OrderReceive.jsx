@@ -3,6 +3,7 @@ import api from "@/lib/api";
 import { toast } from "sonner";
 import { X, Loader2, PackageCheck } from "lucide-react";
 
+import { intOnly } from "@/lib/numbers";
 export default function OrderReceive({ order, suppliers = [], onClose, onReceived }) {
   const initial = order.items.map((it) => ({
     key: it.toolholder_id || it.product_id || it.product_code || it.product_name,
@@ -87,9 +88,9 @@ export default function OrderReceive({ order, suppliers = [], onClose, onReceive
                       <td className="px-3 py-2 text-right font-mono-tab text-emerald-400">{it.received_qty || 0}</td>
                       <td className="px-3 py-2 text-right font-mono-tab text-amber-400 font-bold">{remaining}</td>
                       <td className="px-3 py-2 text-right">
-                        <input type="number" min="0" max={remaining} step="0.01"
+                        <input type="number" min="0" max={remaining} step="1"
                           value={rows[i].qty} disabled={done}
-                          onChange={(e) => update(i, e.target.value)}
+                          onChange={(e) => update(i, intOnly(e.target.value))}
                           data-testid={`receive-qty-${i}`}
                           className="w-24 h-10 bg-slate-950 border border-slate-700 rounded-lg px-2 text-right font-mono-tab font-bold focus:ring-2 focus:ring-emerald-500 outline-none disabled:opacity-40" />
                       </td>

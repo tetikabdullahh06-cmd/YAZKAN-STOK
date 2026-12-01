@@ -6,6 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { dateOnly } from "@/lib/dateFormat";
 
+import { intOnly } from "@/lib/numbers";
 const today = () => new Date().toISOString().slice(0, 10);
 const inputClass = "w-full h-11 bg-slate-950 border border-slate-700 rounded-lg px-3 text-slate-100 outline-none focus:ring-2 focus:ring-red-500";
 const areaClass = "w-full bg-slate-950 border border-slate-700 rounded-lg p-3 text-slate-100 outline-none focus:ring-2 focus:ring-red-500";
@@ -431,7 +432,7 @@ export default function HurdaTutucular() {
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
               <div>
                 <label className={labelClass}>Hurda miktarı</label>
-                <input required disabled={editingRecipeScrap} type="number" min="0.01" step="0.01" value={form.quantity} onChange={(e) => set("quantity", e.target.value)} className={inputClass} />
+                <input required disabled={editingRecipeScrap} type="number" min="1" step="1" value={form.quantity} onChange={(e) => set("quantity", intOnly(e.target.value))} className={inputClass} />
               </div>
               <div>
                 <label className={labelClass}>Hurda nedeni</label>

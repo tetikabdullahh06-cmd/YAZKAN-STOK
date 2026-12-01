@@ -6,6 +6,7 @@ import OrderReceive from "@/components/OrderReceive";
 import { useAuth } from "@/context/AuthContext";
 import { dateOnly } from "@/lib/dateFormat";
 
+import { intOnly } from "@/lib/numbers";
 // Item mode: 'select' = pick from products list; 'manual' = type product info by hand
 const emptyItem = { mode: "select", kind: "product", product_id: "", toolholder_id: "", product_search: "", toolholder_search: "", product_code: "", product_name: "", category: "Diğer", unit: "adet", quantity: "" };
 
@@ -236,8 +237,8 @@ export default function Orders() {
                           )}
                         </div>
                         <div className="col-span-3">
-                          <input type="number" step="0.01" min="0" placeholder="Miktar" value={it.quantity}
-                            onChange={(e) => updateItem(i, { quantity: e.target.value })}
+                          <input type="number" step="1" min="0" placeholder="Miktar" value={it.quantity}
+                            onChange={(e) => updateItem(i, { quantity: intOnly(e.target.value) })}
                             className="w-full h-11 bg-slate-950 border border-slate-700 rounded-lg px-2 text-sm font-mono-tab" />
                         </div>
                       </div>
@@ -260,8 +261,8 @@ export default function Orders() {
                           className="w-full h-11 bg-slate-950 border border-slate-700 rounded-lg px-2 text-sm" />
                       </div>
                       <div className="col-span-2">
-                        <input type="number" step="0.01" min="0" placeholder="Miktar" value={it.quantity}
-                          onChange={(e) => updateItem(i, { quantity: e.target.value })}
+                        <input type="number" step="1" min="0" placeholder="Miktar" value={it.quantity}
+                          onChange={(e) => updateItem(i, { quantity: intOnly(e.target.value) })}
                           className="w-full h-11 bg-slate-950 border border-slate-700 rounded-lg px-2 text-sm font-mono-tab" />
                       </div>
                       <div className="col-span-12 text-xs text-slate-500">

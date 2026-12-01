@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { ArrowDownToLine, Loader2 } from "lucide-react";
 import QrScannerButton from "@/components/QrScanner";
 
+import { intOnly } from "@/lib/numbers";
 const normalizeScan = (value) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("tr-TR").replace(/[^a-z0-9]+/gi, " ").trim().replace(/\s+/g, " ");
 const findProduct = (list, raw) => {
  const scanned = normalizeScan(raw);
@@ -119,7 +120,7 @@ export default function StockIn() {
 
     <div>
      <label className="block text-xs font-semibold text-slate-400 mb-2 uppercase tracking-wider">Miktar {selected ? `(${selected.unit})` : ""}</label>
-     <input required type="number" step="0.01" min="0.01" value={quantity} onChange={(e) => setQuantity(e.target.value)} data-testid="si-qty"
+     <input required type="number" step="1" min="1" value={quantity} onChange={(e) => setQuantity(intOnly(e.target.value))} data-testid="si-qty"
       className="w-full h-14 bg-slate-950 border border-slate-700 rounded-lg px-4 text-2xl font-bold font-mono-tab focus:ring-2 focus:ring-emerald-500 outline-none" />
     </div>
 

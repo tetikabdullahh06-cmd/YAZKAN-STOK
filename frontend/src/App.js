@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "@/context/AuthContext";
 import { Toaster } from "sonner";
@@ -28,6 +29,21 @@ import ConsumptionDetail from "@/pages/ConsumptionDetail";
 import Gloves from "@/pages/Gloves";
 
 export default function App() {
+  // Fare tekerleği sayı kutusunun üzerindeyken değeri değiştirmesin (2 -> 1,99 sorunu).
+  // Tekerlek kaydırması sayfa kaydırması olarak çalışsın, alan odaktan çıksın.
+  useEffect(() => {
+    const guard = () => {
+      const el = document.activeElement;
+      if (el && el.tagName === "INPUT" && el.type === "number") el.blur();
+    };
+    document.addEventListener("wheel", guard, { passive: true });
+    document.addEventListener("mousewheel", guard, { passive: true });
+    return () => {
+      document.removeEventListener("wheel", guard);
+      document.removeEventListener("mousewheel", guard);
+    };
+  }, []);
+
   return (
     <AuthProvider>
       <BrowserRouter>
