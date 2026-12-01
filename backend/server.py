@@ -50,6 +50,10 @@ try:  # paket olarak (backend.server:app) veya doğrudan çalıştırma
     from .scrap_card_pdf import build_scrap_card_pdf, extra_groups, pdf_fonts
 except ImportError:  # pragma: no cover
     from scrap_card_pdf import build_scrap_card_pdf, extra_groups, pdf_fonts
+try:
+    from .weekly_report import build_weekly_report
+except ImportError:  # pragma: no cover
+    from weekly_report import build_weekly_report
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -2313,6 +2317,100 @@ async def report_excel(user=Depends(get_current_user),
     fname = f"rapor_{now_utc().strftime('%Y%m%d_%H%M%S')}.xlsx"
     return StreamingResponse(
         buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+def _weekly_window():
+    """Kayan haftalık pencere: bugünden geriye 8 gün (bugün dahil)."""
+    today = datetime.now(ZoneInfo("Europe/Istanbul")).date()
+    start = today - timedelta(days=8)
+    return start, today
+
+
+async def _weekly_data(start, end):
+    start_s, end_s = start.isoformat(), end.isoformat()
+    created_range = {"$gte": start_s, "$lte": end_s + "T23:59:59"}
+    products = await db.products.find({}, {"_id": 0}).to_list(10000)
+    movements = await db.movements.find(_date_query(start_s, end_s), {"_id": 0}).to_list(60000)
+    glove_movements = await db.glove_movements.find(
+        {"$or": [{"transaction_date": {"$gte": start_s, "$lte": end_s}},
+                 {"transaction_date": {"$exists": False}, "created_at": created_range},
+                 {"transaction_date": None, "created_at": created_range}]},
+        {"_id": 0}).to_list(30000)
+    toolholder_movements = await db.toolholder_movements.find(
+        {"created_at": created_range}, {"_id": 0}).to_list(30000)
+    scraps = await db.toolholder_scraps.find(
+        {"$or": [{"scrap_date": {"$gte": start_s, "$lte": end_s}},
+                 {"scrap_date": {"$exists": False}, "created_at": created_range},
+                 {"scrap_date": None, "created_at": created_range}]},
+        {"_id": 0}).to_list(10000)
+    return {
+        "period_from": start,
+        "period_to": end,
+        "products": products,
+        "movements": movements,
+        "glove_movements": glove_movements,
+        "toolholder_movements": toolholder_movements,
+        "scraps": scraps,
+    }
+
+
+def _period_label(start, end):
+    months = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+              "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"]
+    return (f"{start.day} {months[start.month - 1]} {start.year} - "
+            f"{end.day} {months[end.month - 1]} {end.year}")
+
+
+@api.get("/reports/weekly/preview")
+async def weekly_report_preview(user=Depends(get_current_user)):
+    start, end = _weekly_window()
+    data = await _weekly_data(start, end)
+    products = data["products"]
+    in_stock = critical = out_of_stock = 0
+    for p in products:
+        stock = float(p.get("current_stock") or 0)
+        minimum = float(p.get("min_stock") or 0)
+        if stock <= 0:
+            out_of_stock += 1
+        elif stock <= minimum:
+            critical += 1
+        else:
+            in_stock += 1
+    outs = [m for m in data["movements"] if m.get("type") == "out"]
+    return {
+        "period_from": start.isoformat(),
+        "period_to": end.isoformat(),
+        "period_label": _period_label(start, end),
+        "product_count": len(products),
+        "in_stock": in_stock,
+        "critical": critical,
+        "out_of_stock": out_of_stock,
+        "usage_count": len(outs),
+        "usage_quantity": round(sum(float(m.get("quantity") or 0) for m in outs), 2),
+        "glove_count": len([g for g in data["glove_movements"] if g.get("type") == "out"]),
+        "glove_quantity": round(sum(float(g.get("quantity") or 0)
+                                    for g in data["glove_movements"] if g.get("type") == "out"), 2),
+        "toolholder_count": len(data["toolholder_movements"]),
+        "scrap_count": len(data["scraps"]),
+        "scrap_quantity": round(sum(float(s.get("quantity") or 0) for s in data["scraps"]), 2),
+    }
+
+
+@api.get("/reports/weekly")
+async def weekly_report(user=Depends(get_current_user)):
+    start, end = _weekly_window()
+    data = await _weekly_data(start, end)
+    try:
+        content = await asyncio.to_thread(build_weekly_report, data)
+    except Exception as exc:  # pragma: no cover
+        logger.exception("Haftalık rapor üretilemedi")
+        raise HTTPException(status_code=500, detail=f"Haftalık rapor oluşturulamadı: {exc}")
+    fname = f"haftalik-rapor_{end.isoformat()}.xlsx"
+    return StreamingResponse(
+        io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
