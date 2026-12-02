@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import { downloadImageWorkbook, imageExportNotice } from "@/lib/excelExport";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { Plus, Minus, Pencil, Trash2, Search, AlertTriangle, FileSpreadsheet, Wand2, History } from "lucide-react";
+import {
+  Plus, Minus, Pencil, Trash2, Search, AlertTriangle, FileSpreadsheet, Wand2, History,
+  Boxes, CircleDot, Hexagon, Compass, Target, Disc3, Layers, Gauge, Sparkles, X, PackageCheck,
+} from "lucide-react";
 import ProductImport from "@/components/ProductImport";
 import ImageUpload, { ImageHover } from "@/components/ImageUpload";
 import QrScannerButton from "@/components/QrScanner";
@@ -32,12 +35,36 @@ const findProductByScanValue = (products, rawValue) => {
   return matches.length === 1 ? matches[0] : null;
 };
 
+// Kategori kartlarında dönen renk/ikon paleti
+const CAT_TONES = [
+  { Icon: CircleDot, box: "bg-blue-500/15 text-blue-300", bar: "bg-blue-400" },
+  { Icon: Hexagon, box: "bg-violet-500/15 text-violet-300", bar: "bg-violet-400" },
+  { Icon: Compass, box: "bg-emerald-500/15 text-emerald-300", bar: "bg-emerald-400" },
+  { Icon: Target, box: "bg-amber-500/15 text-amber-300", bar: "bg-amber-400" },
+  { Icon: Disc3, box: "bg-cyan-500/15 text-cyan-300", bar: "bg-cyan-400" },
+  { Icon: Layers, box: "bg-rose-500/15 text-rose-300", bar: "bg-rose-400" },
+  { Icon: Gauge, box: "bg-lime-500/15 text-lime-300", bar: "bg-lime-400" },
+  { Icon: Sparkles, box: "bg-indigo-500/15 text-indigo-300", bar: "bg-indigo-400" },
+];
+
 export default function Products() {
   const { isAdmin } = useAuth();
   const [items, setItems] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [q, setQ] = useState("");
   const [columnFilters, setColumnFilters] = useState({ code: "", name: "", category: "", brand: "", supplier: "", location: "", stock: "all" });
+  const [activeCategory, setActiveCategory] = useState("");
+  const [groupQuery, setGroupQuery] = useState("");
+  const [groupStock, setGroupStock] = useState("all");
+  const groupPanelRef = useRef(null);
+
+  useEffect(() => {
+    if (!activeCategory) return undefined;
+    const timer = setTimeout(() => {
+      groupPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 90);
+    return () => clearTimeout(timer);
+  }, [activeCategory]);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [editId, setEditId] = useState(null);
@@ -115,6 +142,28 @@ export default function Products() {
   };
 
   const allCats = Array.from(new Set([...DEFAULT_CATS, ...extraCats, ...items.map((p) => p.category).filter(Boolean)]));
+
+  // Kategori grupları: her grup için ürün adedi ve stok sağlığı (stokta / kritik / yok)
+  const categoryGroups = useMemo(() => {
+    const map = new Map();
+    items.forEach((p) => {
+      const name = (p.category || "Diğer").trim();
+      if (!map.has(name)) map.set(name, { name, total: 0, ok: 0, critical: 0, out: 0 });
+      const g = map.get(name);
+      const stock = Number(p.current_stock || 0);
+      const min = Number(p.min_stock || 0);
+      g.total += 1;
+      if (stock <= 0) g.out += 1;
+      else if (stock <= min) g.critical += 1;
+      else g.ok += 1;
+    });
+    return Array.from(map.values()).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, "tr"));
+  }, [items]);
+
+  const stockTotals = useMemo(() => categoryGroups.reduce(
+    (acc, g) => ({ total: acc.total + g.total, ok: acc.ok + g.ok, critical: acc.critical + g.critical, out: acc.out + g.out }),
+    { total: 0, ok: 0, critical: 0, out: 0 },
+  ), [categoryGroups]);
 
   const addCategory = () => {
     const c = newCat.trim();
@@ -195,6 +244,9 @@ export default function Products() {
   const updateColumnFilter = (key, value) => setColumnFilters((current) => ({ ...current, [key]: value }));
   const clearColumnFilters = () => setColumnFilters({ code: "", name: "", category: "", brand: "", supplier: "", location: "", stock: "all" });
 
+  const groupText = (p) => [p.code, p.name, p.category, p.brand, p.quality, p.location, p.supplier_name]
+    .join(" ").toLocaleLowerCase("tr-TR");
+
   const filtered = items.filter((p) => {
     const s = q.toLowerCase().trim();
     // "özel takım" araması ~ tüm özel takımları getir
@@ -209,6 +261,14 @@ export default function Products() {
       || (columnFilters.stock === "critical" && Number(p.current_stock || 0) <= Number(p.min_stock || 0))
       || (columnFilters.stock === "out" && Number(p.current_stock || 0) <= 0)
       || (columnFilters.stock === "available" && Number(p.current_stock || 0) > 0);
+    const current = Number(p.current_stock || 0);
+    const minimum = Number(p.min_stock || 0);
+    const groupMatches = !activeCategory || (p.category || "Diğer").trim() === activeCategory;
+    const groupQueryMatches = !groupQuery.trim() || groupText(p).includes(groupQuery.trim().toLocaleLowerCase("tr-TR"));
+    const groupStockMatches = groupStock === "all"
+      || (groupStock === "critical" && current > 0 && current <= minimum)
+      || (groupStock === "out" && current <= 0)
+      || (groupStock === "available" && current > 0);
     return matchesGeneralSearch
       && includes(p.code, columnFilters.code)
       && includes(p.name, columnFilters.name)
@@ -216,8 +276,13 @@ export default function Products() {
       && includes(`${p.brand || ""} ${p.quality || ""}`, columnFilters.brand)
       && includes(p.supplier_name, columnFilters.supplier)
       && includes(p.location, columnFilters.location)
-      && stockMatches;
+      && stockMatches
+      && groupMatches
+      && groupQueryMatches
+      && groupStockMatches;
   });
+
+  const activeGroup = categoryGroups.find((g) => g.name === activeCategory) || null;
 
   const submit = async (e) => {
     e.preventDefault();
@@ -290,9 +355,113 @@ export default function Products() {
       <div className="relative">
         <Search className="w-5 h-5 text-slate-500 absolute left-4 top-1/2 -translate-y-1/2" />
         <input value={q} onChange={(e) => setQ(e.target.value)} data-testid="product-search"
-          placeholder="Kod, isim, kategori, konum, marka, kalite ara..."
+          placeholder="Kod, isim, kategori, konum, marka, kalite ara... (tüm gruplarda arar)"
           className="w-full h-14 bg-slate-950 border border-slate-700 rounded-lg pl-12 pr-4 focus:ring-2 focus:ring-blue-500 outline-none" />
       </div>
+
+      {/* Stok özeti */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          { label: "Toplam ürün", value: stockTotals.total, Icon: Boxes, tone: "text-blue-300", box: "bg-blue-500/10 border-blue-500/30" },
+          { label: "Stokta", value: stockTotals.ok, Icon: PackageCheck, tone: "text-emerald-300", box: "bg-emerald-500/10 border-emerald-500/30" },
+          { label: "Kritik", value: stockTotals.critical, Icon: AlertTriangle, tone: "text-amber-300", box: "bg-amber-500/10 border-amber-500/30" },
+          { label: "Stoğu biten", value: stockTotals.out, Icon: X, tone: "text-rose-300", box: "bg-rose-500/10 border-rose-500/30" },
+        ].map((k) => (
+          <div key={k.label} className="rounded-2xl border border-slate-700 bg-slate-800/60 px-4 py-3 flex items-center gap-3">
+            <div className={`w-10 h-10 rounded-xl border ${k.box} flex items-center justify-center shrink-0`}>
+              <k.Icon className={`w-5 h-5 ${k.tone}`} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-[0.14em] text-slate-500 font-bold">{k.label}</div>
+              <div className={`text-2xl font-black font-mono-tab ${k.tone}`}>{k.value}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Kategori grupları */}
+      <div data-testid="product-category-groups" className="bg-slate-800/60 border border-slate-700 rounded-2xl p-4 md:p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+          <div className="text-xs font-black uppercase tracking-[0.18em] text-slate-400">Kategori grupları</div>
+          <div className="text-xs text-slate-500">Bir gruba dokunun — yalnız o kategorinin stoğu listelenir</div>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2.5">
+          <button type="button" onClick={() => { setActiveCategory(""); setGroupQuery(""); setGroupStock("all"); }}
+            data-testid="product-group-all"
+            className={`relative text-left rounded-xl border px-3 py-2.5 transition-all ${
+              !activeCategory
+                ? "border-blue-400 bg-gradient-to-b from-blue-600/25 to-blue-900/10 shadow-lg shadow-blue-900/30"
+                : "border-slate-700 bg-slate-900/50 hover:border-slate-500"
+            }`}>
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-slate-700/60 text-slate-200 flex items-center justify-center shrink-0"><Boxes className="w-4 h-4" /></div>
+              <div className="text-[12px] font-semibold leading-tight">Tümü</div>
+            </div>
+            <div className="mt-2 text-xl font-black font-mono-tab leading-none">{stockTotals.total}<span className="ml-1 text-[10px] font-bold text-slate-500">ürün</span></div>
+            <div className="mt-2 flex h-1 overflow-hidden rounded-full bg-slate-700">
+              <span className="bg-emerald-400" style={{ width: `${stockTotals.total ? (stockTotals.ok / stockTotals.total) * 100 : 0}%` }} />
+              <span className="bg-amber-400" style={{ width: `${stockTotals.total ? (stockTotals.critical / stockTotals.total) * 100 : 0}%` }} />
+              <span className="bg-rose-400" style={{ width: `${stockTotals.total ? (stockTotals.out / stockTotals.total) * 100 : 0}%` }} />
+            </div>
+          </button>
+          {categoryGroups.map((g, index) => {
+            const tone = CAT_TONES[index % CAT_TONES.length];
+            const Icon = tone.Icon;
+            const on = activeCategory === g.name;
+            return (
+              <button key={g.name} type="button"
+                onClick={() => { setActiveCategory(on ? "" : g.name); setGroupQuery(""); setGroupStock("all"); }}
+                data-testid={`product-group-${g.name}`}
+                className={`relative text-left rounded-xl border px-3 py-2.5 transition-all ${
+                  on
+                    ? "border-blue-400 bg-gradient-to-b from-blue-600/30 to-blue-900/10 shadow-lg shadow-blue-900/30"
+                    : "border-slate-700 bg-slate-900/50 hover:border-slate-500"
+                }`}>
+                {on && <span className="absolute right-2 top-2 w-4 h-4 rounded-full bg-blue-500 text-white text-[10px] font-black flex items-center justify-center">✓</span>}
+                <div className="flex items-center gap-2">
+                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${tone.box}`}><Icon className="w-4 h-4" /></div>
+                  <div className="text-[12px] font-semibold leading-tight pr-3">{g.name}</div>
+                </div>
+                <div className="mt-2 text-xl font-black font-mono-tab leading-none">{g.total}<span className="ml-1 text-[10px] font-bold text-slate-500">ürün</span></div>
+                <div className="mt-2 flex h-1 overflow-hidden rounded-full bg-slate-700">
+                  <span className="bg-emerald-400" style={{ width: `${(g.ok / g.total) * 100}%` }} />
+                  <span className="bg-amber-400" style={{ width: `${(g.critical / g.total) * 100}%` }} />
+                  <span className="bg-rose-400" style={{ width: `${(g.out / g.total) * 100}%` }} />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Seçili grup başlığı + grup içi arama */}
+      {activeCategory && (
+        <div ref={groupPanelRef} data-testid="product-group-panel" className="scroll-mt-4 bg-slate-800/60 border border-slate-700 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-display text-lg font-bold truncate">{activeCategory}</span>
+            <span className="text-[11px] font-bold text-blue-700 bg-blue-500/10 border border-blue-500/40 rounded-full px-2.5 py-0.5 whitespace-nowrap">
+              {filtered.length} / {activeGroup?.total ?? 0} ürün
+            </span>
+          </div>
+          <div className="relative flex-1 min-w-[220px] max-w-[420px]">
+            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input value={groupQuery} onChange={(e) => setGroupQuery(e.target.value)} data-testid="product-group-search"
+              placeholder="Bu grupta ara: kod, isim, marka, kalite, konum..."
+              className="w-full h-10 bg-slate-950 border border-slate-700 rounded-lg pl-9 pr-3 text-sm outline-none focus:border-blue-500" />
+          </div>
+          <div className="ml-auto flex gap-1 p-1 rounded-lg bg-slate-950 border border-slate-700">
+            {[["all", "Tümü"], ["available", "Stokta"], ["critical", "Kritik"], ["out", "Stok yok"]].map(([key, label]) => (
+              <button key={key} type="button" onClick={() => setGroupStock(key)}
+                data-testid={`product-group-stock-${key}`}
+                className={`h-8 px-3 rounded-md text-xs font-bold transition-colors ${groupStock === key ? "bg-blue-600 text-white shadow-sm" : "text-slate-500 hover:text-blue-700 hover:bg-blue-500/10"}`}>{label}</button>
+            ))}
+          </div>
+          <button type="button" onClick={() => { setActiveCategory(""); setGroupQuery(""); setGroupStock("all"); }}
+            className="h-9 px-3 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-bold flex items-center gap-1">
+            <X className="w-4 h-4" /> Kapat
+          </button>
+        </div>
+      )}
 
       {showForm && !editId && (
         <div className="bg-emerald-950/30 border border-emerald-700/50 rounded-2xl p-6 space-y-4">
