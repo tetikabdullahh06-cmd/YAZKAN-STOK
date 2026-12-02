@@ -1002,6 +1002,39 @@ async def upload_image(file: UploadFile = File(...), user=Depends(require_admin)
     return {"image_url": f"data:{content_type};base64,{encoded}", "filename": file.filename or "gorsel"}
 
 
+# ---------- Kategori görselleri (Ürünler sayfası kategori kartları) ----------
+@api.get("/category-images")
+async def list_category_images(user=Depends(get_current_user)):
+    docs = await db.category_images.find({}, {"_id": 0}).to_list(300)
+    return {"items": [{"category": d.get("category", ""), "image_url": d.get("image_url", "")}
+                      for d in docs if d.get("image_url")]}
+
+
+@api.post("/category-images")
+async def save_category_image(body: dict, user=Depends(require_admin)):
+    category = str(body.get("category") or "").strip()
+    image_url = str(body.get("image_url") or "").strip()
+    if not category:
+        raise HTTPException(status_code=400, detail="Kategori adı gerekli")
+    if not image_url.startswith("data:image/"):
+        raise HTTPException(status_code=400, detail="Geçersiz görsel verisi")
+    if len(image_url) > 1_400_000:
+        raise HTTPException(status_code=400, detail="Görsel çok büyük. Lütfen daha küçük bir görsel seçin")
+    await db.category_images.update_one(
+        {"category": category},
+        {"$set": {"category": category, "image_url": image_url,
+                  "updated_at": now_utc().isoformat(), "updated_by": user.get("email", "")}},
+        upsert=True,
+    )
+    return {"ok": True, "category": category}
+
+
+@api.delete("/category-images")
+async def delete_category_image(category: str, user=Depends(require_admin)):
+    result = await db.category_images.delete_one({"category": category.strip()})
+    return {"ok": True, "deleted": result.deleted_count}
+
+
 # ---------- Products ----------
 @api.post("/products/apply-category-image")
 async def apply_category_image(body: dict, user=Depends(require_admin)):

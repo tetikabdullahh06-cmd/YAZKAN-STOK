@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import { downloadImageWorkbook, imageExportNotice } from "@/lib/excelExport";
-import api from "@/lib/api";
+import api, { formatApiErrorDetail } from "@/lib/api";
 import { toast } from "sonner";
 import {
   Plus, Minus, Pencil, Trash2, Search, AlertTriangle, FileSpreadsheet, Wand2, History,
   Boxes, CircleDot, Hexagon, Compass, Target, Disc3, Layers, Gauge, Sparkles, X, PackageCheck,
+  Camera, Loader2, Check,
 } from "lucide-react";
 import ProductImport from "@/components/ProductImport";
 import ImageUpload, { ImageHover } from "@/components/ImageUpload";
@@ -57,6 +58,79 @@ export default function Products() {
   const [groupQuery, setGroupQuery] = useState("");
   const [groupStock, setGroupStock] = useState("all");
   const groupPanelRef = useRef(null);
+  const [catImages, setCatImages] = useState({});
+  const [imageBusy, setImageBusy] = useState("");
+  const catImageInputRef = useRef(null);
+  const pendingCategoryRef = useRef("");
+
+  const pickCategoryImage = (name) => {
+    pendingCategoryRef.current = name;
+    catImageInputRef.current?.click();
+  };
+
+  const handleCategoryImageFile = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    const name = pendingCategoryRef.current;
+    if (!file || !name) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Lütfen bir görsel dosyası seçin");
+      return;
+    }
+    setImageBusy(name);
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Görsel okunamadı"));
+        reader.readAsDataURL(file);
+      });
+      const compressed = await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const maxSide = 520;
+            const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+            canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+            const ctx = canvas.getContext("2d");
+            if (!ctx) { resolve(dataUrl); return; }
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL("image/jpeg", 0.82));
+          } catch {
+            resolve(dataUrl);
+          }
+        };
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+      });
+      await api.post("/category-images", { category: name, image_url: compressed });
+      setCatImages((prev) => ({ ...prev, [name]: compressed }));
+      toast.success(`${name} görseli kaydedildi`);
+    } catch (err) {
+      toast.error(formatApiErrorDetail(err.response?.data?.detail) || "Görsel yüklenemedi");
+    } finally {
+      setImageBusy("");
+    }
+  };
+
+  const removeCategoryImage = async (name) => {
+    setImageBusy(name);
+    try {
+      await api.delete("/category-images", { params: { category: name } });
+      setCatImages((prev) => {
+        const next = { ...prev };
+        delete next[name];
+        return next;
+      });
+      toast.success(`${name} görseli kaldırıldı`);
+    } catch (err) {
+      toast.error(formatApiErrorDetail(err.response?.data?.detail) || "Görsel kaldırılamadı");
+    } finally {
+      setImageBusy("");
+    }
+  };
 
   useEffect(() => {
     if (!activeCategory) return undefined;
@@ -83,12 +157,16 @@ export default function Products() {
   const [movementFilters, setMovementFilters] = useState(() => { const to = new Date(); const from = new Date(); from.setFullYear(from.getFullYear() - 1); return { date_from: from.toISOString().slice(0, 10), date_to: to.toISOString().slice(0, 10) }; });
 
   const load = async () => {
-    const [productsResponse, suppliersResponse] = await Promise.all([
+    const [productsResponse, suppliersResponse, catImageResponse] = await Promise.all([
       api.get("/products"),
       api.get("/suppliers").catch(() => ({ data: [] })),
+      api.get("/category-images").catch(() => ({ data: { items: [] } })),
     ]);
     setItems(productsResponse.data);
     setSuppliers(suppliersResponse.data || []);
+    const map = {};
+    (catImageResponse.data?.items || []).forEach((row) => { if (row?.category) map[row.category] = row.image_url; });
+    setCatImages(map);
   };
   useEffect(() => { load(); }, []);
   
@@ -381,6 +459,7 @@ export default function Products() {
 
       {/* Kategori grupları */}
       <div data-testid="product-category-groups" className="bg-slate-800/60 border border-slate-700 rounded-2xl p-4 md:p-5">
+        <input ref={catImageInputRef} type="file" accept="image/*" className="hidden" onChange={handleCategoryImageFile} data-testid="category-image-input" />
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
           <div className="text-xs font-black uppercase tracking-[0.18em] text-slate-400">Kategori grupları</div>
           <div className="text-xs text-slate-500">Bir gruba dokunun — yalnız o kategorinin stoğu listelenir</div>
@@ -408,27 +487,62 @@ export default function Products() {
             const tone = CAT_TONES[index % CAT_TONES.length];
             const Icon = tone.Icon;
             const on = activeCategory === g.name;
+            const image = catImages[g.name];
             return (
-              <button key={g.name} type="button"
-                onClick={() => { setActiveCategory(on ? "" : g.name); setGroupQuery(""); setGroupStock("all"); }}
-                data-testid={`product-group-${g.name}`}
-                className={`relative text-left rounded-xl border px-3 py-2.5 transition-all ${
-                  on
-                    ? "border-blue-400 bg-gradient-to-b from-blue-600/30 to-blue-900/10 shadow-lg shadow-blue-900/30"
-                    : "border-slate-700 bg-slate-900/50 hover:border-slate-500"
-                }`}>
-                {on && <span className="absolute right-2 top-2 w-4 h-4 rounded-full bg-blue-500 text-white text-[10px] font-black flex items-center justify-center">✓</span>}
-                <div className="flex items-center gap-2">
-                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${tone.box}`}><Icon className="w-4 h-4" /></div>
-                  <div className="text-[12px] font-semibold leading-tight pr-3">{g.name}</div>
-                </div>
-                <div className="mt-2 text-xl font-black font-mono-tab leading-none">{g.total}<span className="ml-1 text-[10px] font-bold text-slate-500">ürün</span></div>
-                <div className="mt-2 flex h-1 overflow-hidden rounded-full bg-slate-700">
-                  <span className="bg-emerald-400" style={{ width: `${(g.ok / g.total) * 100}%` }} />
-                  <span className="bg-amber-400" style={{ width: `${(g.critical / g.total) * 100}%` }} />
-                  <span className="bg-rose-400" style={{ width: `${(g.out / g.total) * 100}%` }} />
-                </div>
-              </button>
+              <div key={g.name}
+                className={`relative rounded-xl border transition-all ${on
+                  ? "border-blue-400 bg-gradient-to-b from-blue-600/30 to-blue-900/10 shadow-lg shadow-blue-900/30"
+                  : "border-slate-700 bg-slate-900/50 hover:border-slate-500"}`}>
+                <button type="button"
+                  onClick={() => { setActiveCategory(on ? "" : g.name); setGroupQuery(""); setGroupStock("all"); }}
+                  data-testid={`product-group-${g.name}`}
+                  className="w-full text-left rounded-xl px-3 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className={`w-9 h-9 rounded-lg overflow-hidden flex items-center justify-center shrink-0 border ${image ? "border-slate-200 bg-slate-100" : `border-transparent ${tone.box}`}`}>
+                      {image
+                        ? <img src={image} alt={g.name} loading="lazy" className="w-full h-full object-cover" />
+                        : <Icon className="w-4 h-4" />}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11.5px] font-semibold leading-[1.15] pr-9" title={g.name}>{g.name}</div>
+                      {on && (
+                        <div className="mt-0.5 flex items-center gap-1 text-[10px] font-bold text-blue-700">
+                          <Check className="w-3 h-3" /> Seçili
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-2 text-xl font-black font-mono-tab leading-none">{g.total}<span className="ml-1 text-[10px] font-bold text-slate-500">ürün</span></div>
+                  <div className="mt-2 flex h-1 overflow-hidden rounded-full bg-slate-700">
+                    <span className="bg-emerald-400" style={{ width: `${(g.ok / g.total) * 100}%` }} />
+                    <span className="bg-amber-400" style={{ width: `${(g.critical / g.total) * 100}%` }} />
+                    <span className="bg-rose-400" style={{ width: `${(g.out / g.total) * 100}%` }} />
+                  </div>
+                </button>
+                {isAdmin && (
+                  <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5">
+                    <button type="button" onClick={() => pickCategoryImage(g.name)}
+                      title={image ? "Görseli değiştir" : "Kategori görseli ekle"}
+                      aria-label={`${g.name} kategori görseli ekle`}
+                      data-testid={`product-group-image-${g.name}`}
+                      className="w-5 h-5 rounded-md bg-white/95 border border-slate-300 text-slate-500 hover:text-blue-700 hover:border-blue-400 flex items-center justify-center shadow-sm">
+                      <Camera className="w-3 h-3" />
+                    </button>
+                    {image && (
+                      <button type="button" onClick={() => removeCategoryImage(g.name)}
+                        title="Görseli kaldır" aria-label={`${g.name} kategori görselini kaldır`}
+                        className="w-5 h-5 rounded-md bg-white/95 border border-slate-300 text-slate-400 hover:text-rose-600 hover:border-rose-300 flex items-center justify-center shadow-sm">
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+                {imageBusy === g.name && (
+                  <div className="absolute inset-0 rounded-xl bg-white/70 flex items-center justify-center">
+                    <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>
@@ -438,6 +552,10 @@ export default function Products() {
       {activeCategory && (
         <div ref={groupPanelRef} data-testid="product-group-panel" className="scroll-mt-4 bg-slate-800/60 border border-slate-700 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 min-w-0">
+            {catImages[activeCategory] && (
+              <img src={catImages[activeCategory]} alt={activeCategory}
+                className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0" />
+            )}
             <span className="font-display text-lg font-bold truncate">{activeCategory}</span>
             <span className="text-[11px] font-bold text-blue-700 bg-blue-500/10 border border-blue-500/40 rounded-full px-2.5 py-0.5 whitespace-nowrap">
               {filtered.length} / {activeGroup?.total ?? 0} ürün
