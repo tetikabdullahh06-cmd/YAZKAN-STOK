@@ -59,7 +59,17 @@ from apscheduler.triggers.cron import CronTrigger
 
 # ---------- Setup ----------
 mongo_url = os.environ["MONGO_URL"]
-client = AsyncIOMotorClient(mongo_url)
+# Sunucusuz ortamda her örnek kendi bağlantı havuzunu açar; küçük havuz ve kısa
+# zaman aşımları Atlas'ın bağlantı sınırına takılıp isteklerin 60 sn asılı
+# kalmasını engeller.
+client = AsyncIOMotorClient(
+    mongo_url,
+    maxPoolSize=5,
+    minPoolSize=0,
+    serverSelectionTimeoutMS=8000,
+    connectTimeoutMS=8000,
+    socketTimeoutMS=50000,
+)
 db = client[os.environ["DB_NAME"]]
 
 app = FastAPI(title="CNC Takımhane API")
@@ -643,6 +653,14 @@ SAMPLE_MACHINES = [
 
 @app.on_event("startup")
 async def startup():
+    """Başlangıç görevleri en fazla 20 sn sürebilir; veritabanı yavaşsa istekler asılı kalmasın."""
+    try:
+        await asyncio.wait_for(_startup_tasks(), timeout=20)
+    except Exception as exc:  # pragma: no cover - savunma amaçlı
+        logger.warning("Başlangıç görevleri tamamlanamadı: %s", exc)
+
+
+async def _startup_tasks():
     await db.users.create_index("email", unique=True)
     await db.products.create_index("code", unique=True)
     # Drop obsolete unique index on personnel.reg_no if it exists (schema simplified — user removed sicil no)
@@ -1069,7 +1087,11 @@ async def list_products(user=Depends(get_current_user)):
     # Görsel kategori migration'ları startup sırasında bir kez çalışır.
     # Listeleme endpoint'inde tekrar tekrar dosya okuyup toplu update yapmak,
     # her sayfa açılışını gereksiz yere yavaşlatır; bu sıcak yolda yalnızca okuma yapıyoruz.
-    products = await db.products.find({}, {"_id": 0}).sort("code", 1).to_list(2000)
+    # Liste yükü küçük kalsın: tam görseller yerine 128 px önizlemeler döner.
+    # Tam görsel yalnızca düzenleme ekranında ve Excel'e aktarımda istenir.
+    products = await db.products.find(
+        {}, {"_id": 0, "image_url": 0, "image_url_2": 0, "diamond_image_url": 0}
+    ).sort("code", 1).to_list(2000)
     sharpening_totals = {}
     open_records = await db.sharpening_records.find({"status": {"$in": ["sent", "partial"]}}, {"_id": 0, "product_id": 1, "quantity": 1, "returned_quantity": 1, "remaining_quantity": 1}).to_list(5000)
     for record in open_records:
@@ -1081,7 +1103,33 @@ async def list_products(user=Depends(get_current_user)):
             sharpening_totals[product_id] = sharpening_totals.get(product_id, 0) + float(remaining)
     for product in products:
         product["in_sharpening"] = round(sharpening_totals.get(product.get("id"), 0), 6)
+        product["image_url"] = product.pop("thumb", "") or ""
+        product["image_url_2"] = product.pop("thumb_2", "") or ""
+        product["diamond_image_url"] = product.pop("diamond_thumb", "") or ""
     return products
+
+
+@api.get("/products-images")
+async def product_full_images(ids: str = "", user=Depends(get_current_user)):
+    """Excel'e resimli aktarım için toplu tam görsel (en fazla 60 ürün)."""
+    id_list = [item for item in ids.split(",") if item.strip()][:60]
+    if not id_list:
+        return {"items": []}
+    docs = await db.products.find(
+        {"id": {"$in": id_list}},
+        {"_id": 0, "id": 1, "image_url": 1, "image_url_2": 1, "diamond_image_url": 1},
+    ).to_list(60)
+    return {"items": docs}
+
+
+@api.get("/products/{pid}/images")
+async def product_images(pid: str, user=Depends(get_current_user)):
+    doc = await db.products.find_one(
+        {"id": pid}, {"_id": 0, "image_url": 1, "image_url_2": 1, "diamond_image_url": 1}
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="Ürün bulunamadı")
+    return {key: doc.get(key, "") or "" for key in ("image_url", "image_url_2", "diamond_image_url")}
 
 
 @api.post("/products")
@@ -1104,7 +1152,8 @@ async def update_product(pid: str, body: ProductIn, user=Depends(require_admin))
     existing = await db.products.find_one({"id": pid})
     if not existing:
         raise HTTPException(status_code=404, detail="Ürün bulunamadı")
-    data = body.model_dump()
+    # Yalnızca gönderilen alanlar güncellenir; gönderilmeyen (ör. büyük görseller) korunur.
+    data = body.model_dump(exclude_unset=True)
     code = (data.get("code") or existing["code"]).strip()
     if code != existing["code"] and await db.products.find_one({"code": code}):
         raise HTTPException(status_code=400, detail="Bu ürün kodu zaten mevcut")

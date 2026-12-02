@@ -142,6 +142,7 @@ export default function Products() {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [editId, setEditId] = useState(null);
+  const [editImages, setEditImages] = useState({});
   const [extraCats, setExtraCats] = useState(() => {
     try { return JSON.parse(localStorage.getItem(CATS_STORAGE_KEY)) || []; } catch { return []; }
   });
@@ -176,6 +177,18 @@ export default function Products() {
       return;
     }
 
+    // Listede küçük önizleme var; Excel'e aktarırken ürünlerin gerçek görselleri toplu çekilir.
+    let fullImages = {};
+    if (includeImages) {
+      const ids = filtered.map((p) => p.id).filter(Boolean);
+      for (let i = 0; i < ids.length; i += 40) {
+        try {
+          const { data } = await api.get("/products-images", { params: { ids: ids.slice(i, i + 40).join(",") } });
+          (data.items || []).forEach((row) => { fullImages[row.id] = row; });
+        } catch { /* görsel alınamazsa önizleme ile devam edilir */ }
+      }
+    }
+
     const rows = filtered.map((p) => ({
       "Kod": p.code || "",
       "Ürün Adı": p.name || "",
@@ -194,7 +207,7 @@ export default function Products() {
       "Özel Takım": p.is_special ? "Evet" : "Hayır",
       "Kullanılan Kesici Elmas Kodu": p.used_diamond_code || "",
       "Görsel": "",
-      __imageUrl: p.image_url || "",
+      __imageUrl: (fullImages[p.id] && fullImages[p.id].image_url) || p.image_url || "",
     }));
 
     await downloadImageWorkbook({
@@ -378,15 +391,39 @@ export default function Products() {
       current_stock: parseFloat(form.current_stock) || 0,
       is_special: !!form.is_special,
     };
+    // Düzenlemede değişmeyen görselleri göndermeyiz: büyük görselli ürünlerde istek boyutu şişmesin.
+    if (editId) {
+      ["image_url", "image_url_2", "diamond_image_url"].forEach((key) => {
+        if ((payload[key] || "") === (editImages[key] || "")) delete payload[key];
+      });
+    }
     try {
       if (editId) await api.put(`/products/${editId}`, payload);
       else await api.post("/products", payload);
       toast.success(editId ? "Ürün güncellendi" : "Ürün eklendi");
-      setShowForm(false); setEditId(null); setForm(emptyForm); load();
-    } catch (e) { toast.error(e.response?.data?.detail || "Hata"); }
+      setShowForm(false); setEditId(null); setForm(emptyForm); setEditImages({}); load();
+    } catch (e) {
+      if (e.response?.status === 413) {
+        toast.error("Görsel çok büyük olduğu için kayıt gönderilemedi. Görseli küçültüp tekrar deneyin.");
+      } else {
+        toast.error(formatApiErrorDetail(e.response?.data?.detail) || "Kayıt sırasında bir hata oluştu");
+      }
+    }
   };
 
-  const edit = (p) => { setForm({ ...emptyForm, ...p }); setDiamondSearch(""); setEditId(p.id); setShowForm(true); requestAnimationFrame(() => document.getElementById(`product-row-${p.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })); };
+  const edit = (p) => {
+    setForm({ ...emptyForm, ...p });
+    setDiamondSearch("");
+    setEditId(p.id);
+    setShowForm(true);
+    setEditImages({ image_url: p.image_url || "", image_url_2: p.image_url_2 || "", diamond_image_url: p.diamond_image_url || "" });
+    requestAnimationFrame(() => document.getElementById(`product-row-${p.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    // Liste küçük önizleme döndürür; düzenleme ekranında ürünün gerçek görselleri yüklenir.
+    api.get(`/products/${p.id}/images`).then(({ data }) => {
+      setForm((prev) => (prev && prev.id === p.id ? { ...prev, ...data } : prev));
+      setEditImages({ image_url: data.image_url || "", image_url_2: data.image_url_2 || "", diamond_image_url: data.diamond_image_url || "" });
+    }).catch(() => {});
+  };
   const del = async (p) => {
     if (!window.confirm(`${p.name} silinsin mi?`)) return;
     try { await api.delete(`/products/${p.id}`); toast.success("Silindi"); load(); }
