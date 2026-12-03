@@ -1053,6 +1053,51 @@ async def delete_category_image(category: str, user=Depends(require_admin)):
     return {"ok": True, "deleted": result.deleted_count}
 
 
+# ---------- Kategoriler (Ürünler sayfası kategori grupları) ----------
+def _clean_category_name(value) -> str:
+    return " ".join(str(value or "").split())
+
+
+@api.get("/categories")
+async def list_categories(user=Depends(get_current_user)):
+    docs = await db.categories.find({}, {"_id": 0, "name": 1}).to_list(500)
+    names = {_clean_category_name(d.get("name")) for d in docs}
+    names.discard("")
+    return {"items": sorted(names, key=lambda s: s.casefold())}
+
+
+@api.post("/categories")
+async def add_category(body: dict, user=Depends(require_admin)):
+    name = _clean_category_name(body.get("name"))
+    if not name:
+        raise HTTPException(status_code=400, detail="Kategori adı gerekli")
+    if len(name) > 60:
+        raise HTTPException(status_code=400, detail="Kategori adı en fazla 60 karakter olabilir")
+    docs = await db.categories.find({}, {"_id": 0, "name": 1}).to_list(500)
+    for d in docs:
+        if _clean_category_name(d.get("name")).casefold() == name.casefold():
+            return {"ok": True, "name": _clean_category_name(d.get("name")), "created": False}
+    await db.categories.insert_one({
+        "name": name,
+        "created_at": now_utc().isoformat(),
+        "created_by": user.get("email", ""),
+    })
+    return {"ok": True, "name": name, "created": True}
+
+
+@api.delete("/categories")
+async def delete_category(name: str, user=Depends(require_admin)):
+    name = _clean_category_name(name)
+    if not name:
+        raise HTTPException(status_code=400, detail="Kategori adı gerekli")
+    used = await db.products.count_documents({"category": name})
+    if used:
+        raise HTTPException(status_code=400, detail=f"Bu kategoride {used} ürün var. Önce ürünlerin kategorisini değiştirin.")
+    result = await db.categories.delete_many({"name": name})
+    await db.category_images.delete_one({"category": name})
+    return {"ok": True, "deleted": result.deleted_count}
+
+
 # ---------- Products ----------
 @api.post("/products/apply-category-image")
 async def apply_category_image(body: dict, user=Depends(require_admin)):

@@ -158,16 +158,23 @@ export default function Products() {
   const [movementFilters, setMovementFilters] = useState(() => { const to = new Date(); const from = new Date(); from.setFullYear(from.getFullYear() - 1); return { date_from: from.toISOString().slice(0, 10), date_to: to.toISOString().slice(0, 10) }; });
 
   const load = async () => {
-    const [productsResponse, suppliersResponse, catImageResponse] = await Promise.all([
+    const [productsResponse, suppliersResponse, catImageResponse, catResponse] = await Promise.all([
       api.get("/products"),
       api.get("/suppliers").catch(() => ({ data: [] })),
       api.get("/category-images").catch(() => ({ data: { items: [] } })),
+      api.get("/categories").catch(() => ({ data: { items: [] } })),
     ]);
     setItems(productsResponse.data);
     setSuppliers(suppliersResponse.data || []);
     const map = {};
     (catImageResponse.data?.items || []).forEach((row) => { if (row?.category) map[row.category] = row.image_url; });
     setCatImages(map);
+    // Kullanıcının eklediği kategoriler sunucuda tutulur; tarayıcıda kalan eski liste ile birleştirilir.
+    const serverCats = (catResponse.data?.items || []).map((c) => String(c || "").trim()).filter(Boolean);
+    if (serverCats.length) {
+      setExtraCats((prev) => Array.from(new Set([...prev, ...serverCats])));
+      try { localStorage.setItem(CATS_STORAGE_KEY, JSON.stringify(serverCats)); } catch { /* yoksay */ }
+    }
   };
   useEffect(() => { load(); }, []);
   
@@ -237,10 +244,15 @@ export default function Products() {
   // Kategori grupları: her grup için ürün adedi ve stok sağlığı (stokta / kritik / yok)
   const categoryGroups = useMemo(() => {
     const map = new Map();
+    const ensure = (name) => {
+      if (!map.has(name)) map.set(name, { name, total: 0, ok: 0, critical: 0, out: 0 });
+      return map.get(name);
+    };
+    // Henüz ürünü olmayan yeni kategoriler de kart olarak görünsün (0 ürün).
+    extraCats.forEach((c) => { const n = String(c || "").trim(); if (n) ensure(n); });
     items.forEach((p) => {
       const name = (p.category || "Diğer").trim();
-      if (!map.has(name)) map.set(name, { name, total: 0, ok: 0, critical: 0, out: 0 });
-      const g = map.get(name);
+      const g = ensure(name);
       const stock = Number(p.current_stock || 0);
       const min = Number(p.min_stock || 0);
       g.total += 1;
@@ -249,24 +261,42 @@ export default function Products() {
       else g.ok += 1;
     });
     return Array.from(map.values()).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, "tr"));
-  }, [items]);
+  }, [items, extraCats]);
 
   const stockTotals = useMemo(() => categoryGroups.reduce(
     (acc, g) => ({ total: acc.total + g.total, ok: acc.ok + g.ok, critical: acc.critical + g.critical, out: acc.out + g.out }),
     { total: 0, ok: 0, critical: 0, out: 0 },
   ), [categoryGroups]);
 
-  const addCategory = () => {
-    const c = newCat.trim();
+  const addCategory = async () => {
+    const c = newCat.trim().replace(/\s+/g, " ");
     if (!c) return;
-    if (!allCats.includes(c)) {
-      const next = [...extraCats, c];
-      setExtraCats(next);
-      localStorage.setItem(CATS_STORAGE_KEY, JSON.stringify(next));
+    let finalName = c;
+    try {
+      const res = await api.post("/categories", { name: c });
+      finalName = res.data?.name || c;
+      toast.success(`"${finalName}" kategorisi eklendi — kategori kartlarına otomatik geldi`);
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || "Kategori eklenemedi");
+      return;
     }
-    setForm({ ...form, category: c });
+    const next = Array.from(new Set([...extraCats, finalName]));
+    setExtraCats(next);
+    try { localStorage.setItem(CATS_STORAGE_KEY, JSON.stringify(next)); } catch { /* yoksay */ }
+    setForm({ ...form, category: finalName });
     setNewCat(""); setShowNewCat(false);
-    toast.success(`"${c}" kategorisi eklendi`);
+  };
+
+  const removeCategory = async (name) => {
+    if (!name) return;
+    try {
+      await api.delete("/categories", { params: { name } });
+      setExtraCats((prev) => prev.filter((c) => String(c).trim() !== name));
+      if (activeCategory === name) { setActiveCategory(""); setGroupQuery(""); setGroupStock("all"); }
+      toast.success(`"${name}" kategorisi silindi`);
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || "Kategori silinemedi");
+    }
   };
 
   const existingMatches = items.filter((p) => { const s = stockAdd.query.toLowerCase().trim(); return !s || `${p.code || ""} ${p.name || ""} ${p.brand || ""} ${p.quality || ""}`.toLowerCase().includes(s); });
@@ -551,9 +581,9 @@ export default function Products() {
                   </div>
                   <div className="mt-2 text-xl font-black font-mono-tab leading-none">{g.total}<span className="ml-1 text-[10px] font-bold text-slate-500">ürün</span></div>
                   <div className="mt-2 flex h-1 overflow-hidden rounded-full bg-slate-700">
-                    <span className="bg-emerald-400" style={{ width: `${(g.ok / g.total) * 100}%` }} />
-                    <span className="bg-amber-400" style={{ width: `${(g.critical / g.total) * 100}%` }} />
-                    <span className="bg-rose-400" style={{ width: `${(g.out / g.total) * 100}%` }} />
+                    <span className="bg-emerald-400" style={{ width: `${g.total ? (g.ok / g.total) * 100 : 0}%` }} />
+                    <span className="bg-amber-400" style={{ width: `${g.total ? (g.critical / g.total) * 100 : 0}%` }} />
+                    <span className="bg-rose-400" style={{ width: `${g.total ? (g.out / g.total) * 100 : 0}%` }} />
                   </div>
                 </button>
                 {isAdmin && (
@@ -615,6 +645,18 @@ export default function Products() {
             className="h-9 px-3 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-bold flex items-center gap-1">
             <X className="w-4 h-4" /> Kapat
           </button>
+          {isAdmin && (activeGroup?.total ?? 0) === 0 && (
+            <button type="button" onClick={() => removeCategory(activeCategory)} data-testid="product-group-remove"
+              title="Bu boş kategoriyi listeden kaldır"
+              className="h-9 px-3 rounded-lg bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-600/40 text-xs font-bold flex items-center gap-1">
+              <Trash2 className="w-4 h-4" /> Kategoriyi sil
+            </button>
+          )}
+          {activeGroup && activeGroup.total === 0 && (
+            <div className="w-full text-xs text-slate-400 border-t border-slate-700/60 pt-2">
+              Bu kategoride henüz ürün yok. <span className="text-slate-200 font-semibold">Yeni Ürün</span> formunda bu kategori hazır seçili gelir; ilk ürünü kaydedince kart sayacı güncellenir.
+            </div>
+          )}
         </div>
       )}
 
