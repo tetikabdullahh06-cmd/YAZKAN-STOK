@@ -81,6 +81,8 @@ export default function Dashboard() {
         <KpiCard label="Aylık Hareket" value={d.recent_movements?.length || 0} icon={Activity} tone="emerald" testid="kpi-month-moves" />
       </div>
 
+      <MachineBoard />
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Link to="/stok-cikis" data-testid="quick-stock-out" className="bg-red-950/40 hover:bg-red-950/60 border border-red-800/50 rounded-2xl p-8 flex items-center gap-5 active:scale-[0.98] transition-all">
           <div className="w-16 h-16 rounded-xl bg-red-600 flex items-center justify-center shadow-lg shadow-red-950/40">
@@ -196,3 +198,4 @@ export default function Dashboard() {
     </div>
   );
 }
+import MachineBoard from "@/components/MachineBoard";

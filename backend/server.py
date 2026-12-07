@@ -2220,6 +2220,79 @@ async def dashboard(user=Depends(get_current_user)):
     }
 
 
+@api.get("/dashboard/machines")
+async def dashboard_machines(user=Depends(get_current_user)):
+    """Şu an tezgâhlara bağlı reçeteler: hangi parça işleniyor, hangi takımlar takılı.
+
+    Salt okunur: hiçbir stok/hareket kaydı oluşturmaz veya değiştirmez.
+    """
+    recipes, machines = await asyncio.gather(
+        db.recipes.find({"status": "bound"}, {"_id": 0}).sort("bound_at", -1).to_list(500),
+        db.machines.find({}, {"_id": 0, "id": 1, "code": 1, "name": 1, "type": 1}).to_list(2000),
+    )
+    machine_info = {m.get("id"): m for m in machines}
+
+    rows = []
+    total_tools = 0
+    total_holders = 0
+    for recipe in recipes:
+        machine_id = recipe.get("execution_machine_id") or recipe.get("machine_id") or ""
+        machine = machine_info.get(machine_id, {})
+        snapshot = recipe.get("execution_snapshot") or {}
+        lines = snapshot.get("lines") or recipe.get("lines") or []
+
+        # Aynı takım birden fazla satırda geçebilir: ad + kod + türe göre topla.
+        grouped = {}
+        order = []
+        for index, line in enumerate(lines):
+            kind = line.get("kind") or "product"
+            name = (line.get("name") or "").strip()
+            code = (line.get("code") or "").strip()
+            key = (kind, code or name, name)
+            if key not in grouped:
+                grouped[key] = {"kind": kind, "name": name, "code": code, "quantity": 0.0,
+                                "tool_no": line.get("tool_no") or "", "order": index}
+                order.append(key)
+            try:
+                grouped[key]["quantity"] += float(line.get("quantity") or 0)
+            except (TypeError, ValueError):
+                grouped[key]["quantity"] += 0
+        tools = [grouped[k] for k in order]
+        for tool in tools:
+            tool["quantity"] = round(tool["quantity"], 3)
+        product_tools = [t for t in tools if t["kind"] == "product"]
+        holder_tools = [t for t in tools if t["kind"] == "toolholder"]
+        total_tools += len(product_tools)
+        total_holders += len(holder_tools)
+
+        rows.append({
+            "recipe_id": recipe.get("id", ""),
+            "recipe_name": recipe.get("name", ""),
+            "workpiece_name": recipe.get("workpiece_name", ""),
+            "operation_no": recipe.get("operation_no", ""),
+            "execution_no": recipe.get("execution_no", 1),
+            "bound_at": recipe.get("bound_at"),
+            "bound_by": recipe.get("bound_by", ""),
+            "machine_id": machine_id,
+            "machine_code": machine.get("code") or recipe.get("execution_machine_code") or "",
+            "machine_name": machine.get("name") or recipe.get("execution_machine_name") or recipe.get("machine_name", ""),
+            "machine_type": machine.get("type") or "",
+            "tool_count": len(product_tools),
+            "toolholder_count": len(holder_tools),
+            "tools": tools,
+        })
+
+    return {
+        "items": rows,
+        "summary": {
+            "active_machines": len({r["machine_id"] or r["machine_name"] for r in rows}),
+            "bound_recipes": len(rows),
+            "tools": total_tools,
+            "toolholders": total_holders,
+        },
+    }
+
+
 # ---------- Consumption detail reports ----------
 @api.get("/reports/consumption-detail")
 async def consumption_detail(user=Depends(get_current_user), personnel_id: Optional[str] = None, machine_id: Optional[str] = None):
