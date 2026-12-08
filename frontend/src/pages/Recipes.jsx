@@ -74,6 +74,21 @@ export default function Recipes() {
     lines: nextLines.flatMap((x) => (x.holder ? [x.product, x.holder] : [x.product])),
   });
 
+  // Aynı reçeteye eşzamanlı iki yazma (otomatik taslak + Kaydet) 409 üretmesin diye sıraya alınır.
+  const writeQueue = useRef(Promise.resolve());
+  const enqueueWrite = (fn) => {
+    const run = async () => {
+      try { return await fn(); }
+      catch (e) {
+        if (e?.response?.status === 409) { await new Promise((r) => setTimeout(r, 400)); return await fn(); }
+        throw e;
+      }
+    };
+    const next = writeQueue.current.then(run, run);
+    writeQueue.current = next.catch(() => {});
+    return next;
+  };
+
   const mergeRecipe = (saved) => setRecipes((prev) => (
     prev.some((r) => r.id === saved.id) ? prev.map((r) => (r.id === saved.id ? saved : r)) : [saved, ...prev]
   ));
@@ -88,10 +103,11 @@ export default function Recipes() {
     setAutoState("saving");
     try {
       let saved;
+      const payload = buildPayload(nextLines);
       if (currentId) {
-        saved = (await api.put(`/recipes/${currentId}`, buildPayload(nextLines))).data;
+        saved = await enqueueWrite(async () => (await api.put(`/recipes/${currentId}`, payload)).data);
       } else {
-        saved = (await api.post("/recipes", buildPayload(nextLines))).data;
+        saved = await enqueueWrite(async () => (await api.post("/recipes", payload)).data);
         editIdRef.current = saved.id;
         setEditId(saved.id);
         if (!draftToastShown.current) {
@@ -183,7 +199,7 @@ export default function Recipes() {
     if (lineEditId || productRef) return toast.error("Önce seçtiğiniz takım satırını ekleyin/güncelleyin ya da satır seçimini iptal edin");
     for (const key of ["publication_date", "revision_date"]) if (card[key] && !dateISO(card[key])) return toast.error("Tarihleri GG/AA/YY biçiminde girin");
     setSaving(true);
-    try { suspendAuto.current = true; if (autoTimer.current) clearTimeout(autoTimer.current); const payload = { ...buildPayload(), name: name.trim(), workpiece_name: workpiece.trim() }; if (editId) { await api.put(`/recipes/${editId}`, payload); toast.success(editingRecipe?.status === "draft" ? "Reçete kaydedildi; stok henüz düşmedi" : "Reçete güncellendi; önceki tezgâh ve iade kayıtları korundu, stok değişmedi"); } else { await api.post("/recipes", payload); toast.success("Reçete oluşturuldu; stok henüz düşmedi"); } resetRecipeForm(); await load(); } catch (err) { toast.error(err.response?.data?.detail || "Reçete kaydedilemedi"); } finally { setSaving(false); setTimeout(() => { suspendAuto.current = false; }, 1200); }
+    try { suspendAuto.current = true; if (autoTimer.current) clearTimeout(autoTimer.current); const payload = { ...buildPayload(), name: name.trim(), workpiece_name: workpiece.trim() }; if (editId) { await enqueueWrite(async () => (await api.put(`/recipes/${editId}`, payload)).data); toast.success(editingRecipe?.status === "draft" ? "Reçete kaydedildi; stok henüz düşmedi" : "Reçete güncellendi; önceki tezgâh ve iade kayıtları korundu, stok değişmedi"); } else { await enqueueWrite(async () => (await api.post("/recipes", payload)).data); toast.success("Reçete oluşturuldu; stok henüz düşmedi"); } resetRecipeForm(); await load(); } catch (err) { toast.error(err.response?.data?.detail || "Reçete kaydedilemedi"); } finally { setSaving(false); setTimeout(() => { suspendAuto.current = false; }, 1200); }
   };
   const editRecipe = (recipe) => { clearLineForm(); editIdRef.current = recipe.id; setDraftBanner(null); setAutoState(recipe.status === "draft" ? "idle" : "off"); setAutoAt(null); setName(recipe.name || ""); setWorkpiece(recipe.workpiece_name || ""); setNote(recipe.note || ""); setCard({ ...Object.fromEntries(Object.keys(CARD_DEFAULTS).map((key) => [key, recipe[key] ?? CARD_DEFAULTS[key]])), publication_date: cardDate(recipe.publication_date ?? CARD_DEFAULTS.publication_date), revision_date: cardDate(recipe.revision_date) }); setLines(groupRecipeLines(recipe.lines)); setEditId(recipe.id); setImportWarnings([]); window.scrollTo({ top: 0, behavior: "smooth" }); };
   const deleteRecipe = async (recipe) => { if (hasRecipeStockHistory(recipe)) return toast.info("Stok / iade geçmişi olan reçete silinemez"); if (!window.confirm(`"${recipe.name}" reçetesi silinsin mi?`)) return; try { await api.delete(`/recipes/${recipe.id}`); if (editId === recipe.id) resetRecipeForm(); if (selectedRecipeId === recipe.id) setSelectedRecipeId(""); toast.success("Reçete silindi"); await load(); } catch (e) { toast.error(e.response?.data?.detail || "Reçete silinemedi"); } };
