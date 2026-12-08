@@ -1207,6 +1207,30 @@ async def update_product(pid: str, body: ProductIn, user=Depends(require_admin))
     return await db.products.find_one({"id": pid}, {"_id": 0})
 
 
+@api.post("/products/{pid}/cutting-data")
+async def save_product_cutting_data(pid: str, body: dict, user=Depends(require_admin)):
+    """Reçete satırında girilen kesme hızı / devir / ilerleme, ürün kartında boşsa doldurulur.
+
+    Ürün kartında dolu olan değer asla ezilmez; yalnızca eksik alanlar tamamlanır.
+    """
+    product = await db.products.find_one({"id": pid}, {"_id": 0})
+    if not product:
+        raise HTTPException(status_code=404, detail="Ürün bulunamadı")
+    updates = {}
+    for key in ("cutting_speed", "spindle_speed", "feed_rate"):
+        value = str(body.get(key) or "").strip()
+        if not value:
+            continue
+        if str(product.get(key) or "").strip():
+            continue
+        updates[key] = value
+    if updates:
+        updates["updated_at"] = now_utc().isoformat()
+        await db.products.update_one({"id": pid}, {"$set": updates})
+        updates.pop("updated_at", None)
+    return {"ok": True, "updated": updates, "product_id": pid}
+
+
 @api.post("/products/{pid}/quick-stock")
 async def quick_stock_adjustment(pid: str, body: QuickStockAdjustmentIn, user=Depends(require_admin)):
     if body.quantity <= 0:
