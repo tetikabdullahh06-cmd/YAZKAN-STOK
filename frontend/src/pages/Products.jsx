@@ -177,6 +177,17 @@ export default function Products() {
     }
   };
   useEffect(() => { load(); }, []);
+
+  // Liste yalnızca küçük önizlemeyi taşır; büyütünce ürünün gerçek görseli çekilir.
+  const loadFullProductImage = async (productId, key = "image_url") => {
+    if (!productId) return "";
+    try {
+      const { data } = await api.get(`/products/${productId}/images`);
+      return data?.[key] || "";
+    } catch {
+      return "";
+    }
+  };
   
   const exportExcel = async (includeImages = true) => {
     if (!filtered.length) {
@@ -846,7 +857,7 @@ export default function Products() {
                     <td className="px-4 font-mono-tab font-semibold text-slate-300">{p.code}</td>
                     <td className="px-2 font-medium break-words">
                       <div className="flex items-center gap-2 flex-wrap">
-                        {crit && <span className="inline-flex items-center rounded-md bg-red-600 px-2 py-1 text-[10px] font-black tracking-wide text-white">KRİTİK STOK UYARI</span>}<span>{p.name}</span><span className="inline-flex items-center gap-1 text-[10px] text-slate-400">Ürün <ImageHover src={p.image_url} alt={`${p.name} ürün görseli`} />{p.image_url_2 && <ImageHover src={p.image_url_2} alt={`${p.name} ürün görseli 2`} />}</span>{(p.used_diamond_code || p.diamond_image_url) && <span className="inline-flex items-center gap-1 text-[10px] text-amber-300">Kesici Elmas {p.used_diamond_code && <span className="font-mono-tab">{p.used_diamond_code}</span>}{p.diamond_image_url && <ImageHover src={p.diamond_image_url} alt={`${p.name} kesici elmas görseli`} />}</span>}
+                        {crit && <span className="inline-flex items-center rounded-md bg-red-600 px-2 py-1 text-[10px] font-black tracking-wide text-white">KRİTİK STOK UYARI</span>}<span>{p.name}</span><span className="inline-flex items-center gap-1 text-[10px] text-slate-400">Ürün <ImageHover src={p.image_url} alt={`${p.name} ürün görseli`} fullLoader={() => loadFullProductImage(p.id, "image_url")} />{p.image_url_2 && <ImageHover src={p.image_url_2} alt={`${p.name} ürün görseli 2`} fullLoader={() => loadFullProductImage(p.id, "image_url_2")} />}</span>{(p.used_diamond_code || p.diamond_image_url) && <span className="inline-flex items-center gap-1 text-[10px] text-amber-300">Kesici Elmas {p.used_diamond_code && <span className="font-mono-tab">{p.used_diamond_code}</span>}{p.diamond_image_url && <ImageHover src={p.diamond_image_url} alt={`${p.name} kesici elmas görseli`} fullLoader={() => loadFullProductImage(p.id, "diamond_image_url")} />}</span>}
                         {p.is_special && (
                           <span data-testid={`product-special-badge-${p.code}`} className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider text-blue-300 bg-blue-500/10 border border-blue-500/40 rounded px-1.5 py-0.5">
                             Özel Takım

@@ -1127,6 +1127,38 @@ async def apply_category_image(body: dict, user=Depends(require_admin)):
     return {"ok": True, "updated": 0, "matched": 0}
 
 
+# ---------- Ürün görsel önizlemeleri ----------
+IMAGE_THUMB_PAIRS = (("image_url", "thumb"), ("image_url_2", "thumb_2"), ("diamond_image_url", "diamond_thumb"))
+
+
+def _thumb_data_url(value: str, size: int = 128, quality: int = 68) -> str:
+    """data:image/... değerinden 128 px JPEG önizleme üretir. Üretilemezse boş döner."""
+    text = str(value or "")
+    if not text.startswith("data:image/"):
+        return ""
+    try:
+        _, b64 = text.split(",", 1)
+        raw = base64.b64decode(b64)
+        with PILImage.open(io.BytesIO(raw)) as img:
+            img = img.convert("RGB")
+            img.thumbnail((size, size))
+            out = io.BytesIO()
+            img.save(out, format="JPEG", quality=quality, optimize=True)
+        return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+    except Exception:
+        return ""
+
+
+def _attach_thumbs(data: dict, only: set | None = None) -> dict:
+    """Görsel alanları yazılırken önizlemelerini de aynı kayıtta üretir."""
+    for src, dst in IMAGE_THUMB_PAIRS:
+        if only is not None and src not in only:
+            continue
+        if src in data:
+            data[dst] = _thumb_data_url(data.get(src) or "")
+    return data
+
+
 @api.get("/products")
 async def list_products(user=Depends(get_current_user)):
     # Görsel kategori migration'ları startup sırasında bir kez çalışır.
@@ -1151,6 +1183,24 @@ async def list_products(user=Depends(get_current_user)):
         product["image_url"] = product.pop("thumb", "") or ""
         product["image_url_2"] = product.pop("thumb_2", "") or ""
         product["diamond_image_url"] = product.pop("diamond_thumb", "") or ""
+    # Güvenlik ağı: önizlemesi üretilmemiş eski kayıtlarda küçük görsel doğrudan kullanılır.
+    missing = [p.get("id") for p in products if not p.get("image_url")]
+    if missing:
+        fallback = await db.products.find(
+            {"id": {"$in": missing[:200]}, "thumb": {"$in": [None, ""]},
+             "image_url": {"$nin": [None, ""]},
+             "$expr": {"$lt": [{"$strLenCP": "$image_url"}, 45000]}},
+            {"_id": 0, "id": 1, "image_url": 1, "image_url_2": 1},
+        ).to_list(200)
+        fallback_map = {row["id"]: row for row in fallback}
+        for product in products:
+            row = fallback_map.get(product.get("id"))
+            if not row:
+                continue
+            if not product.get("image_url"):
+                product["image_url"] = row.get("image_url") or ""
+            if not product.get("image_url_2"):
+                product["image_url_2"] = row.get("image_url_2") or ""
     return products
 
 
@@ -1186,6 +1236,7 @@ async def create_product(body: ProductIn, user=Depends(require_admin)):
     if await db.products.find_one({"code": code}):
         raise HTTPException(status_code=400, detail="Bu ürün kodu zaten mevcut")
     data["code"] = code
+    _attach_thumbs(data)
     doc = {**data, "id": new_id(), "created_at": now_utc().isoformat()}
     await db.products.insert_one(doc)
     doc.pop("_id", None)
@@ -1203,6 +1254,7 @@ async def update_product(pid: str, body: ProductIn, user=Depends(require_admin))
     if code != existing["code"] and await db.products.find_one({"code": code}):
         raise HTTPException(status_code=400, detail="Bu ürün kodu zaten mevcut")
     data["code"] = code
+    _attach_thumbs(data, only=set(data.keys()))
     await db.products.update_one({"id": pid}, {"$set": data})
     return await db.products.find_one({"id": pid}, {"_id": 0})
 
@@ -4904,6 +4956,7 @@ async def product_import(file: UploadFile = File(...), commit: bool = False,
         if p["action"] == "create":
             if not d.get("code"):
                 d["code"] = await _next_product_code()
+            _attach_thumbs(d)
             await db.products.insert_one({**d, "id": new_id(),
                                           "created_at": now_utc().isoformat()})
             created += 1
@@ -4916,6 +4969,7 @@ async def product_import(file: UploadFile = File(...), commit: bool = False,
                 if key not in {"image_url", "diamond_image_url", "used_diamond_code"}
                 or _safe_str(value) != ""
             }
+            _attach_thumbs(update_data, only=set(update_data.keys()))
             await db.products.update_one({"code": d["code"]}, {"$set": update_data})
             updated += 1
     return {"committed": True, "stats": stats, "created": created,

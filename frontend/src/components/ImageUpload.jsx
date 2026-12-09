@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Camera, ImagePlus, Loader2, X, Maximize2 } from "lucide-react";
 import api from "@/lib/api";
 import { toast } from "sonner";
@@ -45,8 +45,24 @@ async function prepareImage(file) {
   }
 }
 
-export function ImageLightbox({ src, alt = "Görsel", children }) {
+export function ImageLightbox({ src, alt = "Görsel", children, fullLoader }) {
   const [open, setOpen] = useState(false);
+  const [full, setFull] = useState("");
+  const [loading, setLoading] = useState(false);
+  const requestedRef = useRef("");
+  useEffect(() => { setFull(""); requestedRef.current = ""; }, [src]);
+  useEffect(() => {
+    if (!open || !fullLoader || full || requestedRef.current === src) return undefined;
+    requestedRef.current = src;
+    let active = true;
+    setLoading(true);
+    Promise.resolve()
+      .then(fullLoader)
+      .then((url) => { if (active && url) setFull(url); })
+      .catch(() => { if (active) requestedRef.current = ""; })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [open, src, fullLoader, full]);
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event) => { if (event.key === "Escape") setOpen(false); };
@@ -63,7 +79,8 @@ export function ImageLightbox({ src, alt = "Görsel", children }) {
     </button>
     {open && <div role="dialog" aria-modal="true" aria-label={`${alt} büyük görünüm`} className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/90 p-4 md:p-8 backdrop-blur-sm" onClick={() => setOpen(false)}>
       <div className="relative flex max-h-[92vh] max-w-[96vw] items-center justify-center" onClick={(event) => event.stopPropagation()}>
-        <img src={src} alt={alt} className="max-h-[88vh] max-w-[94vw] rounded-xl object-contain shadow-2xl" />
+        <img src={full || src} alt={alt} data-testid="image-lightbox-img" className="max-h-[88vh] max-w-[94vw] rounded-xl object-contain shadow-2xl" />
+        {loading && <span className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-2 rounded-full bg-slate-900/80 px-3 py-1 text-xs font-bold text-white"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Tam çözünürlük yükleniyor...</span>}
         <button type="button" onClick={() => setOpen(false)} aria-label="Büyük görseli kapat" className="absolute -right-2 -top-2 flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-900 shadow-xl hover:bg-cyan-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-400"><X className="h-5 w-5" /></button>
       </div>
       <div className="pointer-events-none absolute bottom-4 left-0 right-0 text-center text-sm font-bold text-white/90">Kapatmak için görsel dışına veya ESC tuşuna basın</div>
@@ -110,7 +127,7 @@ export default function ImageUpload({ value, onChange, label = "Görsel" }) {
   </div>;
 }
 
-export function ImageHover({ src, alt = "Görsel" }) {
+export function ImageHover({ src, alt = "Görsel", fullLoader }) {
   const [preview, setPreview] = useState(null);
   if (!src) return null;
   const showPreview = (event) => {
@@ -120,9 +137,9 @@ export function ImageHover({ src, alt = "Görsel" }) {
     setPreview({ left, top });
   };
   return <span className="relative inline-flex align-middle ml-2">
-    <ImageLightbox src={src} alt={alt}><img src={src} alt={alt} onMouseEnter={showPreview} onMouseLeave={() => setPreview(null)} className="w-9 h-9 rounded-md object-cover border border-slate-300 cursor-zoom-in" /></ImageLightbox>
+    <ImageLightbox src={src} alt={alt} fullLoader={fullLoader}><img src={src} alt={alt} onMouseEnter={showPreview} onMouseLeave={() => setPreview(null)} className="w-9 h-9 rounded-md object-cover border border-slate-300 cursor-zoom-in" /></ImageLightbox>
     {preview && <span onMouseEnter={() => setPreview(preview)} onMouseLeave={() => setPreview(null)} style={{ position: "fixed", zIndex: 9999, left: preview.left, top: preview.top, width: 224, height: 224 }} className="pointer-events-auto rounded-xl overflow-hidden border-2 border-white shadow-2xl bg-white p-1">
-      <ImageLightbox src={src} alt={alt}><img src={src} alt={alt} className="w-full h-full object-contain" /></ImageLightbox>
+      <ImageLightbox src={src} alt={alt} fullLoader={fullLoader}><img src={src} alt={alt} className="w-full h-full object-contain" /></ImageLightbox>
     </span>}
   </span>;
 }
