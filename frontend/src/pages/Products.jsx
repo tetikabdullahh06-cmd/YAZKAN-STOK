@@ -19,6 +19,9 @@ const emptyForm = { code: "", name: "", category: "Kesici Uç", unit: "adet", mi
 const DEFAULT_CATS = ["Kesici Uç", "Matkap", "Kater", "Apparat", "Ölçüm Aleti", "Diğer"];
 const CATS_STORAGE_KEY = "cnc_extra_categories";
 
+// Stok adetlerini binlik ayraçla göster (12.345)
+const fmtQty = (value) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 }).format(Number(value) || 0);
+
 const normalizeCameraValue = (value) => String(value || "")
   .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
   .toLocaleLowerCase("tr-TR")
@@ -256,7 +259,7 @@ export default function Products() {
   const categoryGroups = useMemo(() => {
     const map = new Map();
     const ensure = (name) => {
-      if (!map.has(name)) map.set(name, { name, total: 0, ok: 0, critical: 0, out: 0 });
+      if (!map.has(name)) map.set(name, { name, total: 0, stock: 0, ok: 0, critical: 0, out: 0 });
       return map.get(name);
     };
     // Henüz ürünü olmayan yeni kategoriler de kart olarak görünsün (0 ürün).
@@ -267,6 +270,7 @@ export default function Products() {
       const stock = Number(p.current_stock || 0);
       const min = Number(p.min_stock || 0);
       g.total += 1;
+      g.stock += stock;
       if (stock <= 0) g.out += 1;
       else if (stock <= min) g.critical += 1;
       else g.ok += 1;
@@ -275,8 +279,8 @@ export default function Products() {
   }, [items, extraCats]);
 
   const stockTotals = useMemo(() => categoryGroups.reduce(
-    (acc, g) => ({ total: acc.total + g.total, ok: acc.ok + g.ok, critical: acc.critical + g.critical, out: acc.out + g.out }),
-    { total: 0, ok: 0, critical: 0, out: 0 },
+    (acc, g) => ({ total: acc.total + g.total, stock: acc.stock + g.stock, ok: acc.ok + g.ok, critical: acc.critical + g.critical, out: acc.out + g.out }),
+    { total: 0, stock: 0, ok: 0, critical: 0, out: 0 },
   ), [categoryGroups]);
 
   const addCategory = async () => {
@@ -413,6 +417,7 @@ export default function Products() {
       && groupQueryMatches
       && groupStockMatches;
   });
+  const filteredStock = filtered.reduce((sum, p) => sum + Number(p.current_stock || 0), 0);
 
   const activeGroup = categoryGroups.find((g) => g.name === activeCategory) || null;
 
@@ -516,20 +521,21 @@ export default function Products() {
       </div>
 
       {/* Stok özeti */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         {[
           { label: "Toplam ürün", value: stockTotals.total, Icon: Boxes, tone: "text-blue-300", box: "bg-blue-500/10 border-blue-500/30" },
+          { label: "Toplam stok", value: fmtQty(stockTotals.stock), suffix: "adet", Icon: Layers, tone: "text-indigo-700", box: "bg-indigo-500/10 border-indigo-500/30", testid: "products-total-stock" },
           { label: "Stokta", value: stockTotals.ok, Icon: PackageCheck, tone: "text-emerald-300", box: "bg-emerald-500/10 border-emerald-500/30" },
           { label: "Kritik", value: stockTotals.critical, Icon: AlertTriangle, tone: "text-amber-300", box: "bg-amber-500/10 border-amber-500/30" },
           { label: "Stoğu biten", value: stockTotals.out, Icon: X, tone: "text-rose-300", box: "bg-rose-500/10 border-rose-500/30" },
         ].map((k) => (
-          <div key={k.label} className="rounded-2xl border border-slate-700 bg-slate-800/60 px-4 py-3 flex items-center gap-3">
+          <div key={k.label} data-testid={k.testid} className="rounded-2xl border border-slate-700 bg-slate-800/60 px-4 py-3 flex items-center gap-3">
             <div className={`w-10 h-10 rounded-xl border ${k.box} flex items-center justify-center shrink-0`}>
               <k.Icon className={`w-5 h-5 ${k.tone}`} />
             </div>
             <div className="min-w-0">
               <div className="text-[10px] uppercase tracking-[0.14em] text-slate-500 font-bold">{k.label}</div>
-              <div className={`text-2xl font-black font-mono-tab ${k.tone}`}>{k.value}</div>
+              <div className={`text-2xl font-black font-mono-tab ${k.tone}`}>{k.value}{k.suffix && <span className="ml-1 text-[11px] font-bold text-slate-500">{k.suffix}</span>}</div>
             </div>
           </div>
         ))}
@@ -554,7 +560,11 @@ export default function Products() {
               <div className="w-8 h-8 rounded-lg bg-slate-700/60 text-slate-200 flex items-center justify-center shrink-0"><Boxes className="w-4 h-4" /></div>
               <div className="text-[12px] font-semibold leading-tight">Tümü</div>
             </div>
-            <div className="mt-2 text-xl font-black font-mono-tab leading-none">{stockTotals.total}<span className="ml-1 text-[10px] font-bold text-slate-500">ürün</span></div>
+            <div className="mt-2 flex items-baseline gap-1.5 flex-wrap leading-none">
+              <span className="text-xl font-black font-mono-tab">{stockTotals.total}</span>
+              <span className="text-[10px] font-bold text-slate-500">ürün</span>
+              <span data-testid="product-group-stock-all" title="Bu gruptaki ürünlerin toplam stok adedi" className="ml-auto rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-black font-mono-tab text-indigo-700 whitespace-nowrap">{fmtQty(stockTotals.stock)} adet</span>
+            </div>
             <div className="mt-2 flex h-1 overflow-hidden rounded-full bg-slate-700">
               <span className="bg-emerald-400" style={{ width: `${stockTotals.total ? (stockTotals.ok / stockTotals.total) * 100 : 0}%` }} />
               <span className="bg-amber-400" style={{ width: `${stockTotals.total ? (stockTotals.critical / stockTotals.total) * 100 : 0}%` }} />
@@ -590,7 +600,11 @@ export default function Products() {
                       )}
                     </div>
                   </div>
-                  <div className="mt-2 text-xl font-black font-mono-tab leading-none">{g.total}<span className="ml-1 text-[10px] font-bold text-slate-500">ürün</span></div>
+                  <div className="mt-2 flex items-baseline gap-1.5 flex-wrap leading-none">
+                    <span className="text-xl font-black font-mono-tab">{g.total}</span>
+                    <span className="text-[10px] font-bold text-slate-500">ürün</span>
+                    <span data-testid={`product-group-stock-${g.name}`} title="Bu gruptaki ürünlerin toplam stok adedi" className="ml-auto rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-black font-mono-tab text-indigo-700 whitespace-nowrap">{fmtQty(g.stock)} adet</span>
+                  </div>
                   <div className="mt-2 flex h-1 overflow-hidden rounded-full bg-slate-700">
                     <span className="bg-emerald-400" style={{ width: `${g.total ? (g.ok / g.total) * 100 : 0}%` }} />
                     <span className="bg-amber-400" style={{ width: `${g.total ? (g.critical / g.total) * 100 : 0}%` }} />
@@ -637,6 +651,10 @@ export default function Products() {
             <span className="font-display text-lg font-bold truncate">{activeCategory}</span>
             <span className="text-[11px] font-bold text-blue-700 bg-blue-500/10 border border-blue-500/40 rounded-full px-2.5 py-0.5 whitespace-nowrap">
               {filtered.length} / {activeGroup?.total ?? 0} ürün
+            </span>
+            <span data-testid="product-group-total-stock" title="Listelenen ürünlerin toplam stok adedi"
+              className="text-[11px] font-black font-mono-tab text-indigo-700 bg-indigo-500/10 border border-indigo-500/40 rounded-full px-2.5 py-0.5 whitespace-nowrap">
+              {fmtQty(filteredStock)} adet stok
             </span>
           </div>
           <div className="relative flex-1 min-w-[220px] max-w-[420px]">

@@ -2265,6 +2265,10 @@ async def dashboard(user=Depends(get_current_user)):
     out_of_stock = [p for p in products if float(p.get("current_stock", 0) or 0) <= 0]
     month_total = sum(m.get("total", 0) for m in month_movements)
 
+    # Ürün adedinin yanında gösterilen toplam stok miktarı (adet)
+    total_stock = sum(float(p.get("current_stock", 0) or 0) for p in products)
+    stocked_products = sum(1 for p in products if float(p.get("current_stock", 0) or 0) > 0)
+
     p_totals, m_totals = {}, {}
     for mv in month_movements:
         pn = mv.get("personnel_name", "-")
@@ -2284,6 +2288,8 @@ async def dashboard(user=Depends(get_current_user)):
 
     return {
         "total_products": total_products,
+        "total_stock": round(total_stock, 2),
+        "stocked_products": stocked_products,
         "critical_count": critical_count,
         "month_total_cost": 0,
         "critical_products": critical[:10],
