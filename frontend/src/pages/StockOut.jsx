@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { ArrowUpFromLine, Loader2, AlertTriangle } from "lucide-react";
+import { ArrowUpFromLine, Loader2, AlertTriangle, FileSpreadsheet } from "lucide-react";
 import QrScannerButton from "@/components/QrScanner";
 
 import { intOnly } from "@/lib/numbers";
@@ -35,6 +35,28 @@ export default function StockOut() {
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
   const [formKey, setFormKey] = useState(0);
+  const [formBusy, setFormBusy] = useState(false);
+
+  // Elle doldurulup yazdırılacak boş stok çıkış formu (Excel)
+  const downloadBlankForm = async () => {
+    setFormBusy(true);
+    try {
+      const response = await api.get("/stock/out/form-excel", { responseType: "blob" });
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `stok-cikis-formu-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Boş form indirildi — A4 yatay yazdırıp elle doldurabilirsiniz");
+    } catch {
+      toast.error("Form indirilemedi, tekrar deneyin");
+    } finally {
+      setFormBusy(false);
+    }
+  };
 
   const reload = () => Promise.all([
     api.get("/products").then((r) => setProducts(r.data)),
@@ -97,17 +119,30 @@ export default function StockOut() {
           <h1 className="font-display text-4xl font-black">Stok Çıkışı</h1>
           <p className="text-slate-400 text-sm mt-1">Personel ve tezgah bazlı hızlı çıkış.</p>
         </div>
-        <QrScannerButton
-          onScan={(code) => {
-            const match = findProductByScan(products, code);
-            if (match) {
-              setProductId(match.id);
-              setQuery(`${match.code || "Kodsuz"} — ${match.name}${match.brand ? ` | Marka: ${match.brand}` : ""}`);
-              toast.success(`Kayıtlı ürün bulundu: ${match.name}${match.brand ? ` — ${match.brand}` : ""}`);
-            } else toast.error(`QR/barkod metniyle eşleşen kayıtlı ürün bulunamadı: ${code}`);
-          }}
-          testid="so-qr"
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={downloadBlankForm} disabled={formBusy} data-testid="so-blank-form"
+            title="Elle doldurup yazdırmak için boş stok çıkış formu (Excel)"
+            className="inline-flex items-center gap-2 h-11 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 text-white text-sm font-bold">
+            {formBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+            Boş Form (Excel)
+          </button>
+          <QrScannerButton
+            onScan={(code) => {
+              const match = findProductByScan(products, code);
+              if (match) {
+                setProductId(match.id);
+                setQuery(`${match.code || "Kodsuz"} — ${match.name}${match.brand ? ` | Marka: ${match.brand}` : ""}`);
+                toast.success(`Kayıtlı ürün bulundu: ${match.name}${match.brand ? ` — ${match.brand}` : ""}`);
+              } else toast.error(`QR/barkod metniyle eşleşen kayıtlı ürün bulunamadı: ${code}`);
+            }}
+            testid="so-qr"
+          />
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-semibold text-slate-800">
+        <span className="font-black text-emerald-800">Elle doldurulacak form:</span> "Boş Form (Excel)" ile indirin, A4 <b>yatay</b> yazdırıp doldurun.
+        Formda tarih, ürün kodu/adı, miktar, personel, tezgâh, takım tutucu, çıkış nedeni ve imza alanları var; arka sayfalarda ürün kodları, personel, tezgâh ve tutucu listeleri yer alır.
       </div>
 
       <form key={formKey} onSubmit={submit} className="bg-slate-800/60 border border-slate-700 rounded-2xl p-6 md:p-8 space-y-5">

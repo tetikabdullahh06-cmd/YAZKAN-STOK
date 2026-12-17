@@ -54,6 +54,10 @@ try:
     from .weekly_report import build_weekly_report
 except ImportError:  # pragma: no cover
     from weekly_report import build_weekly_report
+try:
+    from .stock_out_form import build_stock_out_form
+except ImportError:  # pragma: no cover
+    from stock_out_form import build_stock_out_form
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -1501,6 +1505,28 @@ async def stock_out(body: StockOutIn, user=Depends(require_admin)):
         "movement": clean(movement),
         "critical": critical,
     }
+
+
+@api.get("/stock/out/form-excel")
+async def stock_out_form_excel(rows: int = 30, user=Depends(get_current_user)):
+    """Elle doldurulup çıktısı alınacak boş stok çıkış formu (A4 yatay)."""
+    rows = max(5, min(int(rows or 30), 60))
+    products, personnel, machines, toolholders = await asyncio.gather(
+        # Atlas M0'da büyük dokümanlarda sunucu tarafı sıralama bellek sınırına takılıyor;
+        # küçük projeksiyonla çekip Python tarafında sıralıyoruz.
+        db.products.find({}, {"_id": 0, "code": 1, "name": 1, "category": 1, "brand": 1, "unit": 1, "current_stock": 1}).to_list(5000),
+        db.personnel.find({}, {"_id": 0, "first_name": 1, "last_name": 1, "department": 1}).sort("first_name", 1).to_list(2000),
+        db.machines.find({}, {"_id": 0, "code": 1, "name": 1}).sort("code", 1).to_list(2000),
+        db.toolholders.find({}, {"_id": 0, "code": 1, "name": 1, "brand": 1, "current_stock": 1}).sort("code", 1).to_list(2000),
+    )
+    products.sort(key=lambda p: (str(p.get("category") or ""), str(p.get("code") or "")))
+    buf = build_stock_out_form(products, personnel, machines, toolholders, rows=rows)
+    fname = f"stok-cikis-formu-{now_utc().date().isoformat()}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"},
+    )
 
 
 @api.get("/movements")
