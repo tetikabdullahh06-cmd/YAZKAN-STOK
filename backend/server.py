@@ -1062,6 +1062,40 @@ def _clean_category_name(value) -> str:
     return " ".join(str(value or "").split())
 
 
+# ---------- Takım tutucu tipleri (Takım Tutucular sayfası slot görselleri) ----------
+@api.get("/toolholder-type-images")
+async def list_toolholder_type_images(user=Depends(get_current_user)):
+    docs = await db.toolholder_type_images.find({}, {"_id": 0}).to_list(500)
+    return {"items": [{"type_key": d.get("type_key", ""), "type_name": d.get("type_name", ""),
+                       "image_url": d.get("image_url", "")} for d in docs if d.get("image_url")]}
+
+
+@api.post("/toolholder-type-images")
+async def save_toolholder_type_image(body: dict, user=Depends(require_admin)):
+    type_key = str(body.get("type_key") or "").strip()
+    type_name = str(body.get("type_name") or "").strip()
+    image_url = str(body.get("image_url") or "").strip()
+    if not type_key:
+        raise HTTPException(status_code=400, detail="Tip bilgisi gerekli")
+    if not image_url.startswith("data:image/"):
+        raise HTTPException(status_code=400, detail="Geçersiz görsel verisi")
+    if len(image_url) > 1_400_000:
+        raise HTTPException(status_code=400, detail="Görsel çok büyük. Lütfen daha küçük bir görsel seçin")
+    await db.toolholder_type_images.update_one(
+        {"type_key": type_key},
+        {"$set": {"type_key": type_key, "type_name": type_name, "image_url": image_url,
+                  "updated_at": now_utc().isoformat(), "updated_by": user.get("email", "")}},
+        upsert=True,
+    )
+    return {"ok": True, "type_key": type_key}
+
+
+@api.delete("/toolholder-type-images")
+async def delete_toolholder_type_image(type_key: str, user=Depends(require_admin)):
+    result = await db.toolholder_type_images.delete_one({"type_key": type_key.strip()})
+    return {"ok": True, "deleted": result.deleted_count}
+
+
 @api.get("/categories")
 async def list_categories(user=Depends(get_current_user)):
     docs = await db.categories.find({}, {"_id": 0, "name": 1}).to_list(500)

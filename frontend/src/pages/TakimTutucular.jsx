@@ -1,15 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import api from "@/lib/api";
 import * as XLSX from "xlsx";
 import { downloadImageWorkbook, imageExportNotice } from "@/lib/excelExport";
 import { toast } from "sonner";
 import {
   Plus, Pencil, Trash2, Search, Wrench, ArrowDownToLine, ArrowUpFromLine,
-  Loader2, X, History, FileSpreadsheet, Download
+  Loader2, X, History, FileSpreadsheet, Download, Camera, Layers
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import ToolHolderImport from "@/components/ToolHolderImport";
 import ImageUpload, { ImageHover } from "@/components/ImageUpload";
+import FloatingAddButton from "@/components/FloatingAddButton";
+import FormShell from "@/components/FormShell";
 import { dateTimeTR } from "@/lib/dateFormat";
 
 import { intOnly } from "@/lib/numbers";
@@ -19,6 +21,17 @@ const emptyForm = {
 };
 
 const DEFAULT_TYPES = ["BT30", "BT40", "BT50", "HSK-A63", "HSK-A100", "ER Pens Tutucu", "Shrink Fit", "Weldon", "Diğer"];
+
+// Tip adlarını büyük/küçük harf, fazla boşluk ve "/" çevresi farklarından bağımsız grupla.
+const typeKeyOf = (raw) => String(raw || "")
+  .toLocaleUpperCase("tr-TR")
+  .replace(/\s*\/\s*/g, "/")
+  .replace(/\s+/g, " ")
+  .trim() || "TİP BELİRTİLMEMİŞ";
+const typeLabelOf = (raw) => {
+  const text = String(raw || "").replace(/\s+/g, " ").trim();
+  return text || "Tip belirtilmemiş";
+};
 
 const TURNING_SIZES = ["8x8", "10x10", "12x12", "16x16", "20x20", "25x25", "32x32", "40x40"];
 const TURNING_CATALOG = [
@@ -113,19 +126,68 @@ export default function TakimTutucular() {
   const [showImport, setShowImport] = useState(false);
   const [catalogKind, setCatalogKind] = useState("");
   const [diamondSearch, setDiamondSearch] = useState("");
+  const [activeType, setActiveType] = useState("");
+  const [typeQuery, setTypeQuery] = useState("");
+  const [typeImages, setTypeImages] = useState({});
+  const [imageBusy, setImageBusy] = useState("");
+  const [formModal, setFormModal] = useState(false);
+  const typeImageInputRef = useRef(null);
+  const pendingTypeRef = useRef(null);
+  const typePanelRef = useRef(null);
+
+  useEffect(() => {
+    if (!activeType) return undefined;
+    const timer = setTimeout(() => {
+      typePanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 90);
+    return () => clearTimeout(timer);
+  }, [activeType]);
 
   const load = () => Promise.all([
     api.get("/toolholders").then((r) => setItems(r.data)),
     api.get("/products").then((r) => setProducts(r.data)).catch(() => setProducts([])),
     api.get("/machines").then((r) => setMachines(r.data)).catch(() => setMachines([])),
     api.get("/personnel").then((r) => setPersonnel(r.data)).catch(() => setPersonnel([])),
+    api.get("/toolholder-type-images").then((r) => {
+      const map = {};
+      (r.data?.items || []).forEach((row) => { if (row?.type_key) map[row.type_key] = row.image_url; });
+      setTypeImages(map);
+    }).catch(() => setTypeImages({})),
   ]);
   useEffect(() => { load(); }, []);
 
+  // Tip slotları: her tip için tutucu adedi, toplam stok ve sağlık dağılımı
+  const typeGroups = useMemo(() => {
+    const map = new Map();
+    items.forEach((t) => {
+      const key = typeKeyOf(t.type);
+      if (!map.has(key)) map.set(key, { key, labels: new Map(), total: 0, stock: 0, critical: 0, out: 0 });
+      const group = map.get(key);
+      const label = typeLabelOf(t.type);
+      group.labels.set(label, (group.labels.get(label) || 0) + 1);
+      const stock = Number(t.current_stock || 0);
+      group.total += 1;
+      group.stock += stock;
+      if (stock <= 0) group.out += 1;
+      else if (stock <= Number(t.min_stock || 0)) group.critical += 1;
+    });
+    return Array.from(map.values()).map((group) => {
+      const name = Array.from(group.labels.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || group.key;
+      return { key: group.key, name, total: group.total, stock: group.stock, critical: group.critical, out: group.out };
+    }).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, "tr"));
+  }, [items]);
+
+  const typeTotals = useMemo(() => typeGroups.reduce(
+    (acc, g) => ({ total: acc.total + g.total, stock: acc.stock + g.stock }),
+    { total: 0, stock: 0 },
+  ), [typeGroups]);
+
+  const activeTypeGroup = typeGroups.find((g) => g.key === activeType) || null;
+
   const filtered = items.filter((t) => {
     const s = q.toLowerCase();
-    if (!s) return true;
-    return (t.name || "").toLowerCase().includes(s)
+    const globalMatch = !s
+      || (t.name || "").toLowerCase().includes(s)
       || (t.brand || "").toLowerCase().includes(s)
       || (t.cutting_tool_code_name || "").toLowerCase().includes(s)
       || (t.used_diamond_code || "").toLowerCase().includes(s)
@@ -133,7 +195,95 @@ export default function TakimTutucular() {
       || (t.length || "").toLowerCase().includes(s)
       || (t.diameter || "").toLowerCase().includes(s)
       || (t.location || "").toLowerCase().includes(s);
+    if (!globalMatch) return false;
+    if (activeType && typeKeyOf(t.type) !== activeType) return false;
+    const slot = typeQuery.toLocaleLowerCase("tr-TR").trim();
+    if (!slot) return true;
+    return `${t.name || ""} ${t.brand || ""} ${t.cutting_tool_code_name || ""} ${t.used_diamond_code || ""} ${t.type || ""} ${t.location || ""}`
+      .toLocaleLowerCase("tr-TR").includes(slot);
   });
+  const filteredStock = filtered.reduce((sum, t) => sum + Number(t.current_stock || 0), 0);
+
+  // Tip slotuna genel görsel ekleme (Ürünler sayfasındaki kategori görseliyle aynı mantık)
+  const pickTypeImage = (group) => {
+    pendingTypeRef.current = group;
+    typeImageInputRef.current?.click();
+  };
+
+  const handleTypeImageFile = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    const group = pendingTypeRef.current;
+    if (!file || !group) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Lütfen bir görsel dosyası seçin");
+      return;
+    }
+    setImageBusy(group.key);
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Görsel okunamadı"));
+        reader.readAsDataURL(file);
+      });
+      const compressed = await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const maxSide = 520;
+            const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+            canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+            const ctx = canvas.getContext("2d");
+            if (!ctx) { resolve(dataUrl); return; }
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL("image/jpeg", 0.82));
+          } catch {
+            resolve(dataUrl);
+          }
+        };
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+      });
+      await api.post("/toolholder-type-images", { type_key: group.key, type_name: group.name, image_url: compressed });
+      setTypeImages((prev) => ({ ...prev, [group.key]: compressed }));
+      toast.success(`${group.name} slot görseli kaydedildi`);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Görsel yüklenemedi");
+    } finally {
+      setImageBusy("");
+    }
+  };
+
+  const removeTypeImage = async (group) => {
+    if (!window.confirm(`${group.name} slot görseli kaldırılsın mı?`)) return;
+    setImageBusy(group.key);
+    try {
+      await api.delete("/toolholder-type-images", { params: { type_key: group.key } });
+      setTypeImages((prev) => {
+        const next = { ...prev };
+        delete next[group.key];
+        return next;
+      });
+      toast.success(`${group.name} slot görseli kaldırıldı`);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Görsel kaldırılamadı");
+    } finally {
+      setImageBusy("");
+    }
+  };
+
+  const openNewForm = (asModal = false) => {
+    setForm(emptyForm);
+    setCatalogKind("");
+    setDiamondSearch("");
+    setEditId(null);
+    setFormModal(asModal);
+    setShowForm(true);
+    if (!asModal) requestAnimationFrame(() => document.getElementById("th-new-form")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
   const diamondMatches = products.filter((product) => { const s = diamondSearch.toLocaleLowerCase("tr-TR").trim(); return !s || `${product.code || ""} ${product.name || ""} ${product.brand || ""} ${product.quality || ""}`.toLocaleLowerCase("tr-TR").includes(s); });
 
   const holderNameMatches = !editId && form.name.trim().length >= 2
@@ -159,7 +309,7 @@ export default function TakimTutucular() {
       if (editId) await api.put(`/toolholders/${editId}`, payload);
       else await api.post("/toolholders", payload);
       toast.success(editId ? "Tutucu güncellendi" : "Tutucu eklendi");
-      setShowForm(false); setEditId(null); setForm(emptyForm); load();
+      setShowForm(false); setFormModal(false); setEditId(null); setForm(emptyForm); load();
     } catch (err) { toast.error(err.response?.data?.detail || "Hata"); }
   };
 
@@ -254,7 +404,7 @@ export default function TakimTutucular() {
         </div>
         {isAdmin && (
           <div className="flex gap-3 flex-wrap">
-            <button onClick={() => { setForm(emptyForm); setCatalogKind(""); setDiamondSearch(""); setEditId(null); setShowForm(true); }} data-testid="th-add-btn"
+            <button onClick={() => openNewForm(false)} data-testid="th-add-btn"
               className="h-14 px-6 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold flex items-center gap-2 active:scale-95 shadow-lg shadow-blue-900/30">
               <Plus className="w-5 h-5" /> Yeni Tutucu
             </button>
@@ -281,8 +431,107 @@ export default function TakimTutucular() {
           className="w-full h-14 bg-slate-950 border border-slate-700 rounded-lg pl-12 pr-4 focus:ring-2 focus:ring-blue-500 outline-none" />
       </div>
 
+      {/* Tip slotları: her tip için ayrı kart, tıklayınca yalnız o tip listelenir */}
+      <div data-testid="th-type-groups" className="bg-slate-800/60 border border-slate-700 rounded-2xl p-4 md:p-5">
+        <input ref={typeImageInputRef} type="file" accept="image/*" className="hidden" onChange={handleTypeImageFile} data-testid="th-type-image-input" />
+        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+          <div className="text-xs font-black uppercase tracking-[0.18em] text-slate-400">Tip slotları</div>
+          <div className="text-xs text-slate-500">Bir slota dokunun — yalnız o tipteki tutucular listelenir</div>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
+          <button type="button" onClick={() => { setActiveType(""); setTypeQuery(""); }} data-testid="th-type-all"
+            className={`relative text-left rounded-xl border px-3 py-2.5 transition-all ${!activeType
+              ? "border-blue-400 bg-gradient-to-b from-blue-600/25 to-blue-900/10 shadow-lg shadow-blue-900/30"
+              : "border-slate-700 bg-slate-900/50 hover:border-slate-500"}`}>
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-slate-700/60 text-slate-200 flex items-center justify-center shrink-0"><Layers className="w-4 h-4" /></div>
+              <div className="text-[12px] font-semibold leading-tight">Tümü</div>
+            </div>
+            <div className="mt-2 flex items-baseline gap-1.5 flex-wrap leading-none">
+              <span className="text-xl font-black font-mono-tab">{typeTotals.total}</span>
+              <span className="text-[10px] font-bold text-slate-500">tutucu</span>
+              <span className="ml-auto rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-black font-mono-tab text-indigo-700 whitespace-nowrap">{typeTotals.stock} adet</span>
+            </div>
+          </button>
+          {typeGroups.map((g) => {
+            const on = activeType === g.key;
+            const image = typeImages[g.key];
+            return (
+              <div key={g.key} className={`relative rounded-xl border transition-all ${on
+                ? "border-blue-400 bg-gradient-to-b from-blue-600/30 to-blue-900/10 shadow-lg shadow-blue-900/30"
+                : "border-slate-700 bg-slate-900/50 hover:border-slate-500"}`}>
+                <button type="button" onClick={() => { setActiveType(on ? "" : g.key); setTypeQuery(""); }}
+                  data-testid={`th-type-${g.key}`} className="w-full text-left rounded-xl px-3 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className={`w-9 h-9 rounded-lg overflow-hidden flex items-center justify-center shrink-0 border ${image ? "border-slate-200 bg-slate-100" : "border-transparent bg-cyan-500/15 text-cyan-300"}`}>
+                      {image ? <img src={image} alt={g.name} loading="lazy" className="w-full h-full object-cover" /> : <Wrench className="w-4 h-4" />}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11.5px] font-semibold leading-[1.15] pr-9" title={g.name}>{g.name}</div>
+                      {on && <div className="mt-0.5 text-[10px] font-bold text-blue-700">Seçili</div>}
+                    </div>
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-1.5 flex-wrap leading-none">
+                    <span className="text-xl font-black font-mono-tab">{g.total}</span>
+                    <span className="text-[10px] font-bold text-slate-500">tutucu</span>
+                    <span data-testid={`th-type-stock-${g.key}`} className="ml-auto rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-black font-mono-tab text-indigo-700 whitespace-nowrap">{g.stock} adet</span>
+                  </div>
+                  <div className="mt-2 flex h-1 overflow-hidden rounded-full bg-slate-700">
+                    <span className="bg-emerald-400" style={{ width: `${g.total ? ((g.total - g.critical - g.out) / g.total) * 100 : 0}%` }} />
+                    <span className="bg-amber-400" style={{ width: `${g.total ? (g.critical / g.total) * 100 : 0}%` }} />
+                    <span className="bg-rose-400" style={{ width: `${g.total ? (g.out / g.total) * 100 : 0}%` }} />
+                  </div>
+                </button>
+                {isAdmin && (
+                  <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5">
+                    <button type="button" onClick={() => pickTypeImage(g)} title={image ? "Slot görselini değiştir" : "Slota genel görsel ekle"}
+                      aria-label={`${g.name} slot görseli ekle`} data-testid={`th-type-image-${g.key}`}
+                      className="w-5 h-5 rounded-md bg-white/95 border border-slate-300 text-slate-500 hover:text-blue-700 hover:border-blue-400 flex items-center justify-center shadow-sm">
+                      {imageBusy === g.key ? <Loader2 className="w-3 h-3 animate-spin" /> : <Camera className="w-3 h-3" />}
+                    </button>
+                    {image && (
+                      <button type="button" onClick={() => removeTypeImage(g)} title="Slot görselini kaldır" aria-label={`${g.name} slot görselini kaldır`}
+                        data-testid={`th-type-remove-image-${g.key}`}
+                        className="w-5 h-5 rounded-md bg-white/95 border border-slate-300 text-slate-400 hover:text-rose-600 hover:border-rose-300 flex items-center justify-center shadow-sm">
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {activeType && (
+        <div ref={typePanelRef} data-testid="th-type-panel" className="scroll-mt-4 bg-slate-800/60 border border-slate-700 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            {typeImages[activeType] && <img src={typeImages[activeType]} alt={activeTypeGroup?.name || activeType} className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0" />}
+            <span className="font-display text-lg font-bold truncate">{activeTypeGroup?.name || activeType}</span>
+            <span className="text-[11px] font-bold text-blue-700 bg-blue-500/10 border border-blue-500/40 rounded-full px-2.5 py-0.5 whitespace-nowrap">
+              {filtered.length} / {activeTypeGroup?.total ?? 0} tutucu
+            </span>
+            <span className="text-[11px] font-black font-mono-tab text-indigo-700 bg-indigo-500/10 border border-indigo-500/40 rounded-full px-2.5 py-0.5 whitespace-nowrap">
+              {filteredStock} adet stok
+            </span>
+          </div>
+          <div className="relative flex-1 min-w-[220px] max-w-[420px]">
+            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input value={typeQuery} onChange={(e) => setTypeQuery(e.target.value)} data-testid="th-type-search"
+              placeholder="Bu slotta ara: ad, marka, kesici uç, konum..."
+              className="w-full h-10 bg-slate-950 border border-slate-700 rounded-lg pl-9 pr-3 text-sm outline-none focus:border-blue-500" />
+          </div>
+          <button type="button" onClick={() => { setActiveType(""); setTypeQuery(""); }}
+            className="h-9 px-3 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-bold flex items-center gap-1">
+            <X className="w-4 h-4" /> Kapat
+          </button>
+        </div>
+      )}
+
       {showForm && !editId && (
-        <form onSubmit={submit} data-testid="th-form" className="bg-slate-800/60 border border-slate-700 rounded-2xl p-6 grid grid-cols-1 md:grid-cols-3 gap-4">
+        <FormShell modal={formModal} title="Yeni Tutucu" onClose={() => { setShowForm(false); setFormModal(false); setEditId(null); }}>
+        <form id="th-new-form" onSubmit={submit} data-testid="th-form" className="bg-slate-800/60 border border-slate-700 rounded-2xl p-6 grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="md:col-span-3 bg-blue-950/30 border border-blue-800/40 rounded-lg p-4 space-y-3">
             <div className="text-xs font-semibold text-blue-300 uppercase tracking-wider">Standart kater / tutucu seçimi</div>
             <p className="text-xs text-slate-400">Aşağıdan hazır bir tip seçtiğinde ad, tip, boy ve çap önerilir. Aşağıdaki tüm alanlar manuel olarak değiştirilebilir.</p>
@@ -350,9 +599,10 @@ export default function TakimTutucular() {
           <div className="md:col-span-3 rounded-xl border border-amber-700/50 bg-amber-950/20 p-4 space-y-3"><div className="text-xs font-black uppercase tracking-wider text-amber-300">Kullanılan kesici elmas</div><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><div className="space-y-2"><input value={diamondSearch} onChange={(e) => setDiamondSearch(e.target.value)} placeholder="Stoktaki üründe isim, kod veya marka ara..." className="w-full h-12 bg-slate-950 border border-amber-700/60 rounded-lg px-3" /><select value={form.diamond_product_id || ""} onChange={(e) => { const product = products.find((item) => item.id === e.target.value); setForm({ ...form, diamond_product_id: e.target.value, used_diamond_code: product?.code || form.used_diamond_code }); }} className="w-full h-12 bg-slate-950 border border-slate-700 rounded-lg px-3"><option value="">Stoktaki üründen seç (isteğe bağlı)</option>{diamondMatches.map((product) => <option key={product.id} value={product.id}>{product.code || "Kodsuz"} — {product.name}{product.brand ? ` | ${product.brand}` : ""}</option>)}</select><div className="text-xs text-slate-500">Yazdıkça stok listesi filtrelenir.</div></div><input value={form.used_diamond_code || ""} onChange={(e) => setForm({ ...form, used_diamond_code: e.target.value, diamond_product_id: "" })} placeholder="Biliyorsanız elmas kodunu yazın; yoksa boş bırakın" className="w-full h-12 bg-slate-950 border border-slate-700 rounded-lg px-3" /></div><div className="text-xs text-slate-500">Stoktan seçim kodu otomatik doldurur; listede yoksa kodu elle yazabilirsiniz.</div><ImageUpload value={form.diamond_image_url} onChange={(diamond_image_url) => setForm({ ...form, diamond_image_url })} label="Kullanılan kesici elmas resmi (isteğe bağlı)" /></div>
           <div className="md:col-span-3 flex gap-3">
               <button type="submit" data-testid="th-f-submit" className="h-12 px-6 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold">{editId ? "Mevcut Tutucuyu Güncelle" : "Yeni Tutucu Kaydet"}</button>
-            <button type="button" onClick={() => { setShowForm(false); setEditId(null); }} className="h-12 px-6 rounded-lg bg-slate-700 hover:bg-slate-600 text-white">İptal</button>
+            <button type="button" onClick={() => { setShowForm(false); setFormModal(false); setEditId(null); }} className="h-12 px-6 rounded-lg bg-slate-700 hover:bg-slate-600 text-white">İptal</button>
           </div>
         </form>
+        </FormShell>
       )}
 
       <div className="bg-slate-800/60 border border-slate-700 rounded-2xl overflow-hidden">
@@ -558,6 +808,10 @@ export default function TakimTutucular() {
         </div>
       )}
       {showImport && <ToolHolderImport onClose={() => setShowImport(false)} onCommitted={load} />}
+      {isAdmin && (
+        <FloatingAddButton label="Yeni Tutucu" testid="th-fab-add" hint="Sayfanın neresinde olursanız olun yeni tutucu formunu açar"
+          onClick={() => openNewForm(true)} />
+      )}
     </div>
   );
 }

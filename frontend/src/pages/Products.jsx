@@ -11,6 +11,8 @@ import {
 import ProductImport from "@/components/ProductImport";
 import ImageUpload, { ImageHover } from "@/components/ImageUpload";
 import QrScannerButton from "@/components/QrScanner";
+import FloatingAddButton from "@/components/FloatingAddButton";
+import FormShell from "@/components/FormShell";
 import { useAuth } from "@/context/AuthContext";
 import { dateOnly } from "@/lib/dateFormat";
 
@@ -143,6 +145,7 @@ export default function Products() {
     return () => clearTimeout(timer);
   }, [activeCategory]);
   const [showForm, setShowForm] = useState(false);
+  const [formModal, setFormModal] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [editId, setEditId] = useState(null);
   const [editImages, setEditImages] = useState({});
@@ -190,6 +193,17 @@ export default function Products() {
     } catch {
       return "";
     }
+  };
+
+  // Yeni ürün formunu sayfa içinde ya da modal olarak aç
+  const openNewProduct = (asModal = false) => {
+    setForm(emptyForm);
+    setEditId(null);
+    setStockAdd({ query: "", productId: "", quantity: "" });
+    setDiamondSearch("");
+    setFormModal(asModal);
+    setShowForm(true);
+    if (!asModal) requestAnimationFrame(() => document.getElementById("product-new-form")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
   
   const exportExcel = async (includeImages = true) => {
@@ -487,7 +501,7 @@ export default function Products() {
         <div className="products-toolbar flex w-full lg:w-auto lg:max-w-[760px] gap-2 flex-wrap justify-end">
           {isAdmin && (
             <>
-              <button onClick={() => { setForm(emptyForm); setEditId(null); setStockAdd({ query: "", productId: "", quantity: "" }); setDiamondSearch(""); setShowForm(true); }} data-testid="product-add-btn"
+              <button onClick={() => openNewProduct(false)} data-testid="product-add-btn"
                 className="products-toolbar-btn h-12 lg:h-14 px-3 lg:px-5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold flex items-center gap-2 active:scale-95 shadow-lg shadow-blue-900/30">
                 <Plus className="w-5 h-5" /> Yeni Ürün
               </button>
@@ -702,7 +716,8 @@ export default function Products() {
       )}
 
       {showForm && !editId && (
-        <form onSubmit={submit} data-testid="product-form" className="bg-slate-800/60 border border-slate-700 rounded-2xl p-6 grid grid-cols-1 md:grid-cols-3 gap-4">
+        <FormShell modal={formModal} title="Yeni Ürün" onClose={() => { setShowForm(false); setFormModal(false); setEditId(null); }}>
+        <form id="product-new-form" onSubmit={submit} data-testid="product-form" className="bg-slate-800/60 border border-slate-700 rounded-2xl p-6 grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="md:col-span-3 bg-blue-950/30 border border-blue-800/40 rounded-lg p-3 flex items-center gap-2 text-xs">
             <Wand2 className="w-4 h-4 text-blue-400" />
             <span className="text-slate-300">Kod boş bırakılırsa otomatik atanır: <span className="font-mono-tab font-bold text-blue-300">YZK00001</span> formatında.</span>
@@ -797,9 +812,10 @@ export default function Products() {
           </div>
           <div className="md:col-span-3 flex gap-3">
             <button type="submit" data-testid="pf-submit" className="h-12 px-6 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold">Kaydet</button>
-            <button type="button" onClick={() => { setShowForm(false); setEditId(null); }} className="h-12 px-6 rounded-lg bg-slate-700 hover:bg-slate-600 text-white">İptal</button>
+            <button type="button" onClick={() => { setShowForm(false); setFormModal(false); setEditId(null); }} className="h-12 px-6 rounded-lg bg-slate-700 hover:bg-slate-600 text-white">İptal</button>
           </div>
         </form>
+        </FormShell>
       )}
 
       <div className="min-w-0 bg-slate-800/60 border border-slate-700 rounded-2xl overflow-hidden">
@@ -924,6 +940,10 @@ export default function Products() {
         </div>
       </div>
       {showImport && <ProductImport onClose={() => setShowImport(false)} onCommitted={load} />}
+      {isAdmin && (
+        <FloatingAddButton label="Yeni Ürün" testid="product-fab-add" hint="Sayfanın neresinde olursanız olun yeni ürün formunu açar"
+          onClick={() => openNewProduct(true)} />
+      )}
     </div>
   );
 }
