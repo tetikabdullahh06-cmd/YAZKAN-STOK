@@ -553,9 +553,17 @@ export default function TakimTutucular() {
                 <div className="px-3 py-2 text-xs text-amber-300 font-semibold">Bu isimle mevcut tutucular bulundu. Yeni kart açmamak için mevcut kaydı seç:</div>
                 {holderNameMatches.map((holder) => (
                   <button type="button" key={holder.id} onClick={() => selectExistingHolder(holder)}
-                    className="w-full text-left px-3 py-2 border-t border-amber-800/40 hover:bg-amber-900/40 text-sm">
-                    <span className="font-semibold text-slate-100">{holder.name}</span>
-                    <span className="ml-2 text-slate-400">Marka: {holder.brand || "-"} · Kesici uç: {holder.cutting_tool_code_name || "-"} · Tip: {holder.type || "-"} · Stok: {holder.current_stock ?? 0}</span>
+                    data-testid={`th-existing-holder-${holder.id}`}
+                    className="w-full text-left px-3 py-2.5 border-t border-amber-800/40 hover:bg-amber-900/40 text-sm">
+                    <span className="block font-semibold text-slate-100">{holder.name}</span>
+                    <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
+                      <span>Marka: <b className="text-slate-300">{holder.brand || "-"}</b></span>
+                      <span>Kesici uç: <b className="text-slate-300">{holder.cutting_tool_code_name || "-"}</b></span>
+                      <span>Tip: <b className="text-slate-300">{holder.type || "-"}</b></span>
+                      <span>Boy: <b className="text-cyan-300">{holder.length || "-"}</b></span>
+                      <span>Çap: <b className="text-cyan-300">{holder.diameter || "-"}</b></span>
+                      <span>Stok: <b className="text-emerald-300">{holder.current_stock ?? 0}</b></span>
+                    </span>
                   </button>
                 ))}
               </div>
