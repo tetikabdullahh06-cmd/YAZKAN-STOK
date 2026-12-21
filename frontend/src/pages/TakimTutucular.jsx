@@ -614,7 +614,7 @@ export default function TakimTutucular() {
       )}
 
       <div className="bg-slate-800/60 border border-slate-700 rounded-2xl overflow-hidden">
-        <div className="overflow-auto">
+        <div className="overflow-auto pb-32">
           <table className="w-full text-sm">
             <thead className="bg-slate-900/50">
               <tr className="text-left text-slate-400 uppercase tracking-wider text-xs">
