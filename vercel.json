@@ -1,9 +1,0 @@
-{
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "cd frontend && npm install --legacy-peer-deps",
-  "buildCommand": "cd frontend && CI=false DISABLE_ESLINT_PLUGIN=true npm run build",
-  "outputDirectory": "frontend/build",
-  "rewrites": [
-    { "source": "/((?!static/)(?!.*\\.).*)", "destination": "/index.html" }
-  ]
-}
