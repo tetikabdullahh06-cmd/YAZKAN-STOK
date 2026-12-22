@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/context/AuthContext";
 import api from "@/lib/api";
 import { toast } from "sonner";
 import { ArrowDownToLine, Loader2 } from "lucide-react";
@@ -85,7 +86,7 @@ export default function StockIn() {
     <QrScannerButton onScan={onScan} testid="si-qr" />
    </div>
 
-   <form onSubmit={submit} className="bg-slate-800/60 border border-slate-700 rounded-2xl p-6 md:p-8 space-y-5">
+   {isAdmin ? <form onSubmit={submit} className="bg-slate-800/60 border border-slate-700 rounded-2xl p-6 md:p-8 space-y-5">
     <div>
      <label className="block text-xs font-semibold text-slate-400 mb-2 uppercase tracking-wider">Ürün</label>
      <div className="relative">
@@ -153,7 +154,10 @@ export default function StockIn() {
      {loading ? <Loader2 className="w-6 h-6 animate-spin" /> : <ArrowDownToLine className="w-6 h-6" />}
      Girişi Kaydet
     </button>
-   </form>
+   </form> : <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-6 text-amber-100">
+    <h2 className="text-xl font-bold">Görüntüleme modu</h2>
+    <p className="mt-2 text-sm text-amber-200/80">Stok girişi oluşturma yetkiniz yoktur. Bu sayfayı ve mevcut stok bilgilerini görüntüleyebilirsiniz.</p>
+   </div>}
   </div>
  );
 }

@@ -34,7 +34,7 @@ export default function Layout() {
   const navigate = useNavigate();
   const mainRef = useRef(null);
   const [showBackToTop] = useState(true);
-  const nav = NAV.filter((n) => !n.adminOnly || isAdmin);
+  const nav = NAV;
 
   const backToTop = () => {
     mainRef.current?.scrollTo({ top: 0, behavior: "smooth" });

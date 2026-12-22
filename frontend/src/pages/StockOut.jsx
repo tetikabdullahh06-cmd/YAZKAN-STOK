@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useAuth } from "@/context/AuthContext";
 import api from "@/lib/api";
 import { toast } from "sonner";
 import { ArrowUpFromLine, Loader2, AlertTriangle, FileSpreadsheet } from "lucide-react";
@@ -145,7 +146,7 @@ export default function StockOut() {
         Formda tarih, ürün kodu/adı, miktar, personel, tezgâh, takım tutucu, çıkış nedeni ve imza alanları var; arka sayfalarda ürün kodları, personel, tezgâh ve tutucu listeleri yer alır.
       </div>
 
-      <form key={formKey} onSubmit={submit} className="bg-slate-800/60 border border-slate-700 rounded-2xl p-6 md:p-8 space-y-5">
+      {isAdmin ? <form key={formKey} onSubmit={submit} className="bg-slate-800/60 border border-slate-700 rounded-2xl p-6 md:p-8 space-y-5">
         <div>
           <label className="block text-xs font-semibold text-slate-400 mb-2 uppercase tracking-wider">Ürün Ara</label>
           <input value={query} onChange={(e) => setQuery(e.target.value)} data-testid="so-search"
@@ -245,7 +246,10 @@ export default function StockOut() {
           {loading ? <Loader2 className="w-6 h-6 animate-spin" /> : <ArrowUpFromLine className="w-6 h-6" />}
           Çıkışı Kaydet
         </button>
-      </form>
+      </form> : <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-6 text-amber-100">
+        <h2 className="text-xl font-bold">Görüntüleme modu</h2>
+        <p className="mt-2 text-sm text-amber-200/80">Stok çıkışı oluşturma, stok düşme ve diğer değişiklikler yalnızca yönetici hesabına açıktır. Boş Form (Excel) indirme düğmesi üstte kullanılabilir.</p>
+      </div>}
     </div>
   );
 }

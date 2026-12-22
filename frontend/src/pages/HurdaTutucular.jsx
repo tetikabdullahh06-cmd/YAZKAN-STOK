@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/context/AuthContext";
 import { FileSpreadsheet, FileText, ImagePlus, Loader2, PackageX, Pencil, Plus, Search, ShieldAlert, Trash2, X } from "lucide-react";
 import api from "@/lib/api";
 import { ImageHover, ImageLightbox } from "@/components/ImageUpload";
@@ -358,7 +359,7 @@ export default function HurdaTutucular() {
         </div>
       </div>
 
-      <form onSubmit={submit} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-6 shadow-sm">
+      {isAdmin ? <form onSubmit={submit} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-6 shadow-sm">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3 text-red-700 font-black text-lg">
             <PackageX className="w-6 h-6" />
@@ -597,7 +598,7 @@ export default function HurdaTutucular() {
           {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <FileText className="w-5 h-5" />}
           {editingId ? "Düzeltmeyi Kaydet" : "Hurdaya Ayır ve Kartı Kaydet"}
         </button>
-      </form>
+      </form> : <div className="rounded-2xl border border-amber-300 bg-amber-50 p-6 text-amber-900"><h2 className="text-xl font-bold">Görüntüleme modu</h2><p className="mt-2 text-sm">Hurda kaydı oluşturma, görsel yükleme ve düzenleme yalnızca yönetici hesabına açıktır. Mevcut tutanakları Excel/PDF olarak indirebilirsiniz.</p></div>}
 
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
         <div className="p-5 border-b border-slate-200 flex items-center gap-2">
@@ -643,12 +644,12 @@ export default function HurdaTutucular() {
                     </td>
                     <td className="p-4">
                       <div className="flex flex-wrap gap-2">
-                        <button type="button" onClick={() => edit(s)} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-black">
+                        {isAdmin && <button type="button" onClick={() => edit(s)} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-black">
                           <Pencil className="w-4 h-4" /> Düzelt
-                        </button>
-                        <button type="button" onClick={() => remove(s)} disabled={s.source === "recipe_return"} title={s.source === "recipe_return" ? "Tezgâh iade geçmişine bağlı kayıt silinemez" : "Hurda kaydını sil ve stoğa geri ekle"} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-red-100 hover:bg-red-200 text-red-900 font-black disabled:opacity-40 disabled:cursor-not-allowed">
+                        </button>}
+                        {isAdmin && <button type="button" onClick={() => remove(s)} disabled={s.source === "recipe_return"} title={s.source === "recipe_return" ? "Tezgâh iade geçmişine bağlı kayıt silinemez" : "Hurda kaydını sil ve stoğa geri ekle"} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-red-100 hover:bg-red-200 text-red-900 font-black disabled:opacity-40 disabled:cursor-not-allowed">
                           <Trash2 className="w-4 h-4" /> Sil
-                        </button>
+                        </button>}
                         <button type="button" onClick={() => downloadExcel(s)} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-black">
                           <FileSpreadsheet className="w-4 h-4" /> Tutanağı Excel İndir
                         </button>
