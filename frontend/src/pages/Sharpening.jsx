@@ -38,6 +38,7 @@ function StatusBadge({ status }) {
 }
 
 export default function Sharpening() {
+  const { isAdmin } = useAuth();
   const [products, setProducts] = useState([]);
   const [records, setRecords] = useState([]);
   const [tab, setTab] = useState("out");

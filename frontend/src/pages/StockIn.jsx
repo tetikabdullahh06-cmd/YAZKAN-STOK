@@ -18,6 +18,7 @@ const findProduct = (list, raw) => {
 };
 
 export default function StockIn() {
+ const { isAdmin } = useAuth();
  const [products, setProducts] = useState([]);
  const [suppliers, setSuppliers] = useState([]);
  const [productId, setProductId] = useState("");

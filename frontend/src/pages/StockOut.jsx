@@ -19,6 +19,7 @@ const findProductByScan = (list, raw) => {
 };
 
 export default function StockOut() {
+  const { isAdmin } = useAuth();
   const [products, setProducts] = useState([]);
   const [personnel, setPersonnel] = useState([]);
   const [machines, setMachines] = useState([]);

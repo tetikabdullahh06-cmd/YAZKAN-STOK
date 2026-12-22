@@ -41,6 +41,7 @@ function SearchSelect({ labelText, value, onChange, search, setSearch, items, pl
 }
 
 export default function Recipes() {
+  const { isAdmin } = useAuth();
   const [products, setProducts] = useState([]), [holders, setHolders] = useState([]), [machines, setMachines] = useState([]), [recipes, setRecipes] = useState([]);
   const [name, setName] = useState(""), [workpiece, setWorkpiece] = useState(""), [note, setNote] = useState("");
   const [card, setCard] = useState(emptyCard), [params, setParams] = useState(emptyParams);

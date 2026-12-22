@@ -103,6 +103,7 @@ function MultiPhotoUpload({ value = [], onChange, label, hint }) {
 }
 
 export default function HurdaTutucular() {
+  const { isAdmin } = useAuth();
   const [holders, setHolders] = useState([]);
   const [products, setProducts] = useState([]);
   const [scraps, setScraps] = useState([]);
