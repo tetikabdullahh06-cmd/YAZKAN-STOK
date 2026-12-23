@@ -2311,9 +2311,11 @@ async def list_recipe_movements(user=Depends(get_current_user), recipe_id: Optio
 async def dashboard(user=Depends(get_current_user)):
     product_projection = {"_id": 0, "id": 1, "code": 1, "name": 1, "location": 1, "unit": 1, "current_stock": 1, "min_stock": 1}
     movement_projection = {"_id": 0, "id": 1, "created_at": 1, "type": 1, "product_name": 1, "product_code": 1, "quantity": 1, "total": 1, "personnel_name": 1, "machine_name": 1}
+    holder_projection = {"_id": 0, "current_stock": 1}
     month_start = now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    products, month_movements, recent, personnel_list, machine_list = await asyncio.gather(
+    products, toolholders, month_movements, recent, personnel_list, machine_list = await asyncio.gather(
         db.products.find({}, product_projection).to_list(10000),
+        db.toolholders.find({}, holder_projection).to_list(10000),
         db.movements.find({"type": "out", "created_at": {"$gte": month_start.isoformat()}}, movement_projection).to_list(5000),
         db.movements.find({}, movement_projection).sort("created_at", -1).to_list(10),
         db.personnel.find({}, {"_id": 0, "id": 1, "first_name": 1, "last_name": 1, "department": 1}).sort("first_name", 1).to_list(2000),
@@ -2326,7 +2328,9 @@ async def dashboard(user=Depends(get_current_user)):
     month_total = sum(m.get("total", 0) for m in month_movements)
 
     # Ürün adedinin yanında gösterilen toplam stok miktarı (adet)
-    total_stock = sum(float(p.get("current_stock", 0) or 0) for p in products)
+    total_product_stock = sum(float(p.get("current_stock", 0) or 0) for p in products)
+    total_holder_stock = sum(float(h.get("current_stock", 0) or 0) for h in toolholders)
+    total_stock = total_product_stock + total_holder_stock
     stocked_products = sum(1 for p in products if float(p.get("current_stock", 0) or 0) > 0)
 
     p_totals, m_totals = {}, {}
@@ -2349,6 +2353,8 @@ async def dashboard(user=Depends(get_current_user)):
     return {
         "total_products": total_products,
         "total_stock": round(total_stock, 2),
+        "total_product_stock": round(total_product_stock, 2),
+        "total_holder_stock": round(total_holder_stock, 2),
         "stocked_products": stocked_products,
         "critical_count": critical_count,
         "month_total_cost": 0,
