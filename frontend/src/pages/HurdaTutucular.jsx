@@ -120,16 +120,21 @@ export default function HurdaTutucular() {
   const load = async () => {
     setLoading(true);
     try {
-      const [h, pdt, s, p, m] = await Promise.all([
-        api.get("/toolholders"), api.get("/products"), api.get("/toolholder-scraps"), api.get("/personnel"), api.get("/machines"),
+      const results = await Promise.all([
+        api.get("/toolholders").catch((error) => ({ error })),
+        api.get("/products").catch((error) => ({ error })),
+        api.get("/toolholder-scraps").catch((error) => ({ error })),
+        api.get("/personnel").catch((error) => ({ error })),
+        api.get("/machines").catch((error) => ({ error })),
       ]);
-      setHolders(h.data || []);
-      setProducts(pdt.data || []);
-      setScraps(s.data || []);
-      setPersonnel(p.data || []);
-      setMachines(m.data || []);
-    } catch (e) {
-      toast.error(e.response?.data?.detail || "Hurda kayıtları yüklenemedi");
+      const [holdersResponse, productsResponse, scrapsResponse, personnelResponse, machinesResponse] = results;
+      if (holdersResponse.data) setHolders(holdersResponse.data || []);
+      if (productsResponse.data) setProducts(productsResponse.data || []);
+      if (scrapsResponse.data) setScraps(scrapsResponse.data || []);
+      if (personnelResponse.data) setPersonnel(personnelResponse.data || []);
+      if (machinesResponse.data) setMachines(machinesResponse.data || []);
+      const failed = results.find((result) => result.error);
+      if (failed) toast.error(failed.error.response?.data?.detail || "Bazı yardımcı listeler yüklenemedi; mevcut hurda kayıtları gösteriliyor");
     } finally {
       setLoading(false);
     }
