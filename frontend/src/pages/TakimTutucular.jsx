@@ -22,6 +22,11 @@ const emptyForm = {
 
 const DEFAULT_TYPES = ["BT30", "BT40", "BT50", "HSK-A63", "HSK-A100", "ER Pens Tutucu", "Shrink Fit", "Weldon", "Diğer"];
 const QUICK_SCRAP_REASONS = ["Kırıldı", "Ezildi / deforme oldu", "Aşındı", "Ölçü toleransı dışına çıktı", "Yanlış kullanım kaynaklı hasar", "Korozyon / paslanma", "Kayboldu / bulunamıyor", "Diğer"];
+const localDate = () => {
+  const date = new Date();
+  const offset = date.getTimezoneOffset();
+  return new Date(date.getTime() - offset * 60000).toISOString().slice(0, 10);
+};
 
 // Tip adlarını büyük/küçük harf, fazla boşluk ve "/" çevresi farklarından bağımsız grupla.
 const typeKeyOf = (raw) => String(raw || "")
@@ -355,14 +360,14 @@ export default function TakimTutucular() {
 
   const openQuickScrap = async (holder) => {
     await loadAuxiliaryData();
-    setQuickScrap({ holder, scrap_reason: "", operator_personnel_id: "", machine_id: "", part_no: "" });
+    setQuickScrap({ holder, scrap_reason: "", operator_personnel_id: "", machine_id: "", part_no: "", scrap_date: localDate() });
   };
 
   const submitQuickScrap = async (e) => {
     e.preventDefault();
     if (!quickScrap?.holder) return;
-    if (!quickScrap.scrap_reason || !quickScrap.operator_personnel_id || !quickScrap.machine_id || !quickScrap.part_no.trim()) {
-      toast.error("Hurda nedeni, kıran kişi, tezgâh ve parça no zorunludur");
+    if (!quickScrap.scrap_reason || !quickScrap.operator_personnel_id || !quickScrap.machine_id || !quickScrap.part_no.trim() || !quickScrap.scrap_date) {
+      toast.error("Hurda tarihi, nedeni, kıran kişi, tezgâh ve parça no zorunludur");
       return;
     }
     setQuickScrapSaving(true);
@@ -372,7 +377,7 @@ export default function TakimTutucular() {
         stock_type: "holder", tool_holder_id: holder.id, quantity: 1,
         scrap_reason: quickScrap.scrap_reason,
         description: "Takım Tutucular sayfasından hızlı hurda/kullanım dışı kaydı",
-        scrap_date: new Date().toISOString().slice(0, 10), location: holder.location || "",
+        scrap_date: quickScrap.scrap_date, location: holder.location || "",
         machine_id: quickScrap.machine_id, operator_personnel_id: quickScrap.operator_personnel_id,
         part_no: quickScrap.part_no.trim(), production_product: "",
       });
@@ -895,6 +900,7 @@ export default function TakimTutucular() {
               <button type="button" onClick={() => setQuickScrap(null)} className="p-2 rounded-lg hover:bg-slate-800 text-slate-400" aria-label="Hızlı hurda penceresini kapat"><X className="w-5 h-5" /></button>
             </div>
             <div className="p-6 space-y-4">
+              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Hurda tarihi<input required type="date" value={quickScrap.scrap_date} onChange={(e) => setQuickScrap({ ...quickScrap, scrap_date: e.target.value })} className="mt-2 w-full h-11 bg-slate-950 border border-slate-700 rounded-lg px-3" /></label>
               <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Hurda nedeni<select required value={quickScrap.scrap_reason} onChange={(e) => setQuickScrap({ ...quickScrap, scrap_reason: e.target.value })} className="mt-2 w-full h-11 bg-slate-950 border border-slate-700 rounded-lg px-3"><option value="">-- Neden seçin --</option>{QUICK_SCRAP_REASONS.map((reason) => <option key={reason} value={reason}>{reason}</option>)}</select></label>
               <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Kıran kişi<select required value={quickScrap.operator_personnel_id} onChange={(e) => setQuickScrap({ ...quickScrap, operator_personnel_id: e.target.value })} className="mt-2 w-full h-11 bg-slate-950 border border-slate-700 rounded-lg px-3"><option value="">-- Personel seçin --</option>{personnel.map((person) => <option key={person.id} value={person.id}>{`${person.first_name || ""} ${person.last_name || ""}`.trim()}{person.department ? ` — ${person.department}` : ""}</option>)}</select></label>
               <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Kırdığı tezgâh no<select required value={quickScrap.machine_id} onChange={(e) => setQuickScrap({ ...quickScrap, machine_id: e.target.value })} className="mt-2 w-full h-11 bg-slate-950 border border-slate-700 rounded-lg px-3"><option value="">-- Tezgâh seçin --</option>{machines.map((machine) => <option key={machine.id} value={machine.id}>{machine.code} — {machine.name}</option>)}</select></label>

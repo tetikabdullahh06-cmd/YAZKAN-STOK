@@ -22,6 +22,11 @@ const emptyForm = { code: "", name: "", category: "Kesici Uç", unit: "adet", mi
 const DEFAULT_CATS = ["Kesici Uç", "Matkap", "Kater", "Apparat", "Ölçüm Aleti", "Diğer"];
 const CATS_STORAGE_KEY = "cnc_extra_categories";
 const QUICK_SCRAP_REASONS = ["Kırıldı", "Ezildi / deforme oldu", "Aşındı", "Ölçü toleransı dışına çıktı", "Yanlış kullanım kaynaklı hasar", "Korozyon / paslanma", "Kayboldu / bulunamıyor", "Diğer"];
+const localDate = () => {
+  const date = new Date();
+  const offset = date.getTimezoneOffset();
+  return new Date(date.getTime() - offset * 60000).toISOString().slice(0, 10);
+};
 
 // Stok adetlerini binlik ayraçla göster (12.345)
 const fmtQty = (value) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 }).format(Number(value) || 0);
@@ -399,7 +404,7 @@ export default function Products() {
   };
 
   const openQuickScrap = async (product) => {
-    setQuickScrap({ product, scrap_reason: "", operator_personnel_id: "", machine_id: "", part_no: "" });
+    setQuickScrap({ product, scrap_reason: "", operator_personnel_id: "", machine_id: "", part_no: "", scrap_date: localDate() });
     if (quickScrapOptions.personnel.length || quickScrapOptions.machines.length) return;
     setQuickScrapLoading(true);
     try {
@@ -415,8 +420,8 @@ export default function Products() {
   const submitQuickScrap = async (e) => {
     e.preventDefault();
     if (!quickScrap?.product) return;
-    if (!quickScrap.scrap_reason || !quickScrap.operator_personnel_id || !quickScrap.machine_id || !quickScrap.part_no.trim()) {
-      toast.error("Hurda nedeni, kıran kişi, tezgâh ve parça no zorunludur");
+    if (!quickScrap.scrap_reason || !quickScrap.operator_personnel_id || !quickScrap.machine_id || !quickScrap.part_no.trim() || !quickScrap.scrap_date) {
+      toast.error("Hurda tarihi, nedeni, kıran kişi, tezgâh ve parça no zorunludur");
       return;
     }
     setQuickScrapSaving(true);
@@ -426,7 +431,7 @@ export default function Products() {
         stock_type: "product", product_id: product.id, quantity: 1,
         scrap_reason: quickScrap.scrap_reason,
         description: "Ürünler sayfasından hızlı hurda/kullanım dışı kaydı",
-        scrap_date: new Date().toISOString().slice(0, 10), location: product.location || "",
+        scrap_date: quickScrap.scrap_date, location: product.location || "",
         machine_id: quickScrap.machine_id, operator_personnel_id: quickScrap.operator_personnel_id,
         part_no: quickScrap.part_no.trim(), production_product: "",
       });
@@ -1003,6 +1008,7 @@ export default function Products() {
               <button type="button" onClick={() => setQuickScrap(null)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Hızlı hurda penceresini kapat"><X className="w-5 h-5" /></button>
             </div>
             <div className="mt-5 grid grid-cols-1 gap-4">
+              <label className="text-sm font-bold text-slate-700">Hurda tarihi<input required type="date" value={quickScrap.scrap_date} onChange={(e) => setQuickScrap({ ...quickScrap, scrap_date: e.target.value })} className="mt-1 w-full h-11 rounded-lg border border-slate-300 px-3 text-slate-900" /></label>
               <label className="text-sm font-bold text-slate-700">Hurda nedeni<select required value={quickScrap.scrap_reason} onChange={(e) => setQuickScrap({ ...quickScrap, scrap_reason: e.target.value })} className="mt-1 w-full h-11 rounded-lg border border-slate-300 px-3 text-slate-900"><option value="">-- Neden seçin --</option>{QUICK_SCRAP_REASONS.map((reason) => <option key={reason} value={reason}>{reason}</option>)}</select></label>
               <label className="text-sm font-bold text-slate-700">Kıran kişi<select required disabled={quickScrapLoading} value={quickScrap.operator_personnel_id} onChange={(e) => setQuickScrap({ ...quickScrap, operator_personnel_id: e.target.value })} className="mt-1 w-full h-11 rounded-lg border border-slate-300 px-3 text-slate-900"><option value="">-- Personel seçin --</option>{quickScrapOptions.personnel.map((person) => <option key={person.id} value={person.id}>{`${person.first_name || ""} ${person.last_name || ""}`.trim()}{person.department ? ` — ${person.department}` : ""}</option>)}</select></label>
               <label className="text-sm font-bold text-slate-700">Kırdığı tezgâh no<select required disabled={quickScrapLoading} value={quickScrap.machine_id} onChange={(e) => setQuickScrap({ ...quickScrap, machine_id: e.target.value })} className="mt-1 w-full h-11 rounded-lg border border-slate-300 px-3 text-slate-900"><option value="">-- Tezgâh seçin --</option>{quickScrapOptions.machines.map((machine) => <option key={machine.id} value={machine.id}>{machine.code} — {machine.name}</option>)}</select></label>
