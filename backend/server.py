@@ -3792,7 +3792,49 @@ async def toolholder_out(tid: str, body: ToolHolderStockOut, user=Depends(requir
 
 @api.get("/toolholder-scraps")
 async def list_toolholder_scraps(user=Depends(get_current_user), limit: int = 500):
-    return await db.toolholder_scraps.find({}, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    # Yeni detaylı kayıtlar toolholder_scraps koleksiyonunda tutulur. Eski
+    # sürümlerde hızlı hurda işlemleri yalnızca hareket geçmişine yazıldığı
+    # için, geçmiş kayıtları da burada birleştiriyoruz. Böylece migration
+    # yapılmadan eski kayıtlar kaybolmuş gibi görünmez.
+    records = await db.toolholder_scraps.find({}, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    known_ids = {str(item.get("id")) for item in records if item.get("id")}
+    remaining = max(limit - len(records), 0)
+    if remaining:
+        legacy = await db.toolholder_movements.find(
+            {"type": {"$in": ["scrap", "recipe_scrap"]}}, {"_id": 0}
+        ).sort("created_at", -1).to_list(remaining)
+        for item in legacy:
+            item_id = str(item.get("scrap_id") or item.get("id") or "")
+            if item_id in known_ids:
+                continue
+            item["id"] = item_id or new_id()
+            item.setdefault("scrap_date", (item.get("created_at") or "")[:10])
+            item.setdefault("scrap_reason", item.get("reason") or "Hurda / Kullanım dışı")
+            item.setdefault("description", item.get("note") or "")
+            item.setdefault("operator_name", item.get("user_name") or "")
+            item.setdefault("stock_type", "holder")
+            records.append(item)
+            known_ids.add(item["id"])
+    remaining = max(limit - len(records), 0)
+    if remaining:
+        legacy = await db.movements.find(
+            {"type": {"$in": ["scrap", "recipe_scrap"]}}, {"_id": 0}
+        ).sort("created_at", -1).to_list(remaining)
+        for item in legacy:
+            item_id = str(item.get("scrap_id") or item.get("id") or "")
+            if item_id in known_ids:
+                continue
+            item["id"] = item_id or new_id()
+            item.setdefault("scrap_date", item.get("transaction_date") or (item.get("created_at") or "")[:10])
+            item.setdefault("scrap_reason", item.get("reason") or "Hurda / Kullanım dışı")
+            item.setdefault("description", item.get("note") or "")
+            item.setdefault("operator_name", item.get("user_name") or "")
+            item.setdefault("name", item.get("product_name") or "")
+            item.setdefault("code", item.get("product_code") or "")
+            item.setdefault("stock_type", "product")
+            records.append(item)
+            known_ids.add(item["id"])
+    return sorted(records, key=lambda item: str(item.get("created_at") or item.get("scrap_date") or ""), reverse=True)[:limit]
 
 
 @api.post("/toolholders/{tid}/scrap")
