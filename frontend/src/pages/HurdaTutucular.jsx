@@ -126,14 +126,47 @@ export default function HurdaTutucular() {
         api.get("/toolholder-scraps").catch((error) => ({ error })),
         api.get("/personnel").catch((error) => ({ error })),
         api.get("/machines").catch((error) => ({ error })),
+        api.get("/toolholder-movements?type=scrap&limit=500").catch((error) => ({ error })),
+        api.get("/movements?type=scrap&limit=500").catch((error) => ({ error })),
       ]);
-      const [holdersResponse, productsResponse, scrapsResponse, personnelResponse, machinesResponse] = results;
+      const [holdersResponse, productsResponse, scrapsResponse, personnelResponse, machinesResponse, holderMovementsResponse, productMovementsResponse] = results;
       if (holdersResponse.data) setHolders(holdersResponse.data || []);
       if (productsResponse.data) setProducts(productsResponse.data || []);
-      if (scrapsResponse.data) setScraps(scrapsResponse.data || []);
+      if (scrapsResponse.data) {
+        const current = scrapsResponse.data || [];
+        const known = new Set(current.map((item) => String(item.id)));
+        const legacyHolderScraps = (holderMovementsResponse.data || [])
+          .filter((item) => !known.has(String(item.scrap_id || item.id)))
+          .map((item) => ({
+            ...item,
+            id: item.scrap_id || item.id,
+            name: item.name || "Takım tutucu",
+            quantity: item.quantity || 0,
+            scrap_date: item.scrap_date || String(item.created_at || "").slice(0, 10),
+            scrap_reason: item.scrap_reason || "Hurda / Kullanım dışı",
+            description: item.description || item.note || "",
+            operator_name: item.operator_name || item.user_name || "",
+            stock_type: "holder",
+          }));
+        const legacyProductScraps = (productMovementsResponse.data || [])
+          .filter((item) => !known.has(String(item.scrap_id || item.id)))
+          .map((item) => ({
+            ...item,
+            id: item.scrap_id || item.id,
+            name: item.product_name || "Ürün",
+            code: item.product_code || "",
+            quantity: item.quantity || 0,
+            scrap_date: item.scrap_date || item.transaction_date || String(item.created_at || "").slice(0, 10),
+            scrap_reason: item.scrap_reason || "Hurda / Kullanım dışı",
+            description: item.description || item.note || "",
+            operator_name: item.operator_name || item.user_name || "",
+            stock_type: "product",
+          }));
+        setScraps([...current, ...legacyHolderScraps, ...legacyProductScraps]);
+      }
       if (personnelResponse.data) setPersonnel(personnelResponse.data || []);
       if (machinesResponse.data) setMachines(machinesResponse.data || []);
-      const failed = results.find((result) => result.error);
+      const failed = results.find((result) => result.error && ![scrapsResponse, holderMovementsResponse, productMovementsResponse].includes(result));
       if (failed) toast.error(failed.error.response?.data?.detail || "Bazı yardımcı listeler yüklenemedi; mevcut hurda kayıtları gösteriliyor");
     } finally {
       setLoading(false);
