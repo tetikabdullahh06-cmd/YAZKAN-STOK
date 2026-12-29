@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import * as XLSX from "xlsx";
 import { downloadImageWorkbook, imageExportNotice } from "@/lib/excelExport";
 import api, { formatApiErrorDetail } from "@/lib/api";
 import { toast } from "sonner";
 import {
   Plus, Minus, Pencil, Trash2, Search, AlertTriangle, FileSpreadsheet, Wand2, History,
-  Boxes, CircleDot, Hexagon, Compass, Target, Disc3, Layers, Gauge, Sparkles, X, PackageCheck,
+  Boxes, CircleDot, Hexagon, Compass, Target, Disc3, Layers, Gauge, Sparkles, X, PackageCheck, PackageX,
   Camera, Loader2, Check,
 } from "lucide-react";
 import ProductImport from "@/components/ProductImport";
@@ -20,6 +21,7 @@ import { intOnly } from "@/lib/numbers";
 const emptyForm = { code: "", name: "", category: "Kesici Uç", unit: "adet", min_stock: 0, current_stock: 0, location: "", quality: "", brand: "", supplier_id: "", supplier_name: "", cutting_speed: "", spindle_speed: "", feed_rate: "", is_special: false, image_url: "", image_url_2: "", used_diamond_code: "", diamond_image_url: "", diamond_product_id: "" };
 const DEFAULT_CATS = ["Kesici Uç", "Matkap", "Kater", "Apparat", "Ölçüm Aleti", "Diğer"];
 const CATS_STORAGE_KEY = "cnc_extra_categories";
+const QUICK_SCRAP_REASONS = ["Kırıldı", "Ezildi / deforme oldu", "Aşındı", "Ölçü toleransı dışına çıktı", "Yanlış kullanım kaynaklı hasar", "Korozyon / paslanma", "Kayboldu / bulunamıyor", "Diğer"];
 
 // Stok adetlerini binlik ayraçla göster (12.345)
 const fmtQty = (value) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 }).format(Number(value) || 0);
@@ -55,6 +57,7 @@ const CAT_TONES = [
 
 export default function Products() {
   const { isAdmin } = useAuth();
+  const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [q, setQ] = useState("");
@@ -162,6 +165,10 @@ export default function Products() {
   const [movementRows, setMovementRows] = useState([]);
   const [movementLoading, setMovementLoading] = useState(false);
   const [movementFilters, setMovementFilters] = useState(() => { const to = new Date(); const from = new Date(); from.setFullYear(from.getFullYear() - 1); return { date_from: from.toISOString().slice(0, 10), date_to: to.toISOString().slice(0, 10) }; });
+  const [quickScrap, setQuickScrap] = useState(null);
+  const [quickScrapOptions, setQuickScrapOptions] = useState({ personnel: [], machines: [] });
+  const [quickScrapLoading, setQuickScrapLoading] = useState(false);
+  const [quickScrapSaving, setQuickScrapSaving] = useState(false);
 
   const load = async () => {
     const [productsResponse, suppliersResponse, catImageResponse, catResponse] = await Promise.all([
@@ -389,6 +396,49 @@ export default function Products() {
       setQuickStock({ productId: "", direction: "in", quantity: "", note: "" });
       load();
     } catch (e) { toast.error(e.response?.data?.detail || "Hızlı stok işlemi yapılamadı"); }
+  };
+
+  const openQuickScrap = async (product) => {
+    setQuickScrap({ product, scrap_reason: "", operator_personnel_id: "", machine_id: "", part_no: "" });
+    if (quickScrapOptions.personnel.length || quickScrapOptions.machines.length) return;
+    setQuickScrapLoading(true);
+    try {
+      const [personnelResponse, machinesResponse] = await Promise.all([api.get("/personnel"), api.get("/machines")]);
+      setQuickScrapOptions({ personnel: personnelResponse.data || [], machines: machinesResponse.data || [] });
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Personel ve tezgâh listeleri yüklenemedi");
+    } finally {
+      setQuickScrapLoading(false);
+    }
+  };
+
+  const submitQuickScrap = async (e) => {
+    e.preventDefault();
+    if (!quickScrap?.product) return;
+    if (!quickScrap.scrap_reason || !quickScrap.operator_personnel_id || !quickScrap.machine_id || !quickScrap.part_no.trim()) {
+      toast.error("Hurda nedeni, kıran kişi, tezgâh ve parça no zorunludur");
+      return;
+    }
+    setQuickScrapSaving(true);
+    try {
+      const product = quickScrap.product;
+      const response = await api.post(`/products/${product.id}/scrap`, {
+        stock_type: "product", product_id: product.id, quantity: 1,
+        scrap_reason: quickScrap.scrap_reason,
+        description: "Ürünler sayfasından hızlı hurda/kullanım dışı kaydı",
+        scrap_date: new Date().toISOString().slice(0, 10), location: product.location || "",
+        machine_id: quickScrap.machine_id, operator_personnel_id: quickScrap.operator_personnel_id,
+        part_no: quickScrap.part_no.trim(), production_product: "",
+      });
+      toast.success(`${product.name} için hızlı hurda kaydı oluşturuldu. Hurda/Kullanım Dışı sayfasından detaylandırabilirsiniz.`);
+      setQuickScrap(null);
+      await load();
+      if (response.data?.scrap?.id) navigate("/hurda-tutucular");
+    } catch (e) {
+      toast.error(formatApiErrorDetail(e.response?.data?.detail) || "Hızlı hurda kaydı oluşturulamadı");
+    } finally {
+      setQuickScrapSaving(false);
+    }
   };
 
   const updateColumnFilter = (key, value) => setColumnFilters((current) => ({ ...current, [key]: value }));
@@ -919,6 +969,7 @@ export default function Products() {
                         <div className="products-row-actions flex items-center justify-end gap-1 flex-wrap">
                           <button type="button" onClick={() => setQuickStock({ productId: p.id, direction: "in", quantity: "", note: "" })} data-testid={`product-quick-in-${p.code}`} className="inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-bold text-xs" aria-label="Hızlı stok artır" title="Hızlı stok artır"><Plus className="w-4 h-4" />+</button>
                           <button type="button" onClick={() => setQuickStock({ productId: p.id, direction: "out", quantity: "", note: "" })} data-testid={`product-quick-out-${p.code}`} className="inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg bg-red-100 hover:bg-red-200 text-red-900 font-bold text-xs" aria-label="Hızlı stok eksilt" title="Hızlı stok eksilt"><Minus className="w-4 h-4" />−</button>
+                          {Number(p.current_stock || 0) > 0 && <button type="button" onClick={() => openQuickScrap(p)} data-testid={`product-quick-scrap-${p.code}`} className="inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg bg-orange-100 hover:bg-orange-200 text-orange-900 font-bold text-xs" aria-label="Hızlı hurda kaydı" title="Hızlı hurda / kullanım dışı kaydı"><PackageX className="w-4 h-4" /> Hurda</button>}
                           <button type="button" onClick={() => edit(p)} data-testid={`product-edit-${p.code}`} className="p-2 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-blue-400" title="Ürünü düzelt"><Pencil className="w-4 h-4" /></button>
                           <button type="button" onClick={() => del(p)} data-testid={`product-delete-${p.code}`} className="p-2 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-red-400" title="Ürünü sil"><Trash2 className="w-4 h-4" /></button>
                         </div>
@@ -940,6 +991,27 @@ export default function Products() {
         </div>
       </div>
       {showImport && <ProductImport onClose={() => setShowImport(false)} onCommitted={load} />}
+      {quickScrap && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-labelledby="quick-scrap-title">
+          <form onSubmit={submitQuickScrap} className="w-full max-w-xl rounded-2xl border border-orange-200 bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+              <div>
+                <div className="flex items-center gap-2 text-orange-700 font-black"><PackageX className="w-5 h-5" /><span id="quick-scrap-title">Hızlı hurda / kullanım dışı kaydı</span></div>
+                <p className="mt-1 text-sm font-semibold text-slate-600">{quickScrap.product.name}{quickScrap.product.code ? ` · ${quickScrap.product.code}` : ""}</p>
+                <p className="mt-1 text-xs text-slate-500">1 adet stoktan düşülecek. Kayıt Hurda/Kullanım Dışı sayfasında detaylandırılabilir.</p>
+              </div>
+              <button type="button" onClick={() => setQuickScrap(null)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Hızlı hurda penceresini kapat"><X className="w-5 h-5" /></button>
+            </div>
+            <div className="mt-5 grid grid-cols-1 gap-4">
+              <label className="text-sm font-bold text-slate-700">Hurda nedeni<select required value={quickScrap.scrap_reason} onChange={(e) => setQuickScrap({ ...quickScrap, scrap_reason: e.target.value })} className="mt-1 w-full h-11 rounded-lg border border-slate-300 px-3 text-slate-900"><option value="">-- Neden seçin --</option>{QUICK_SCRAP_REASONS.map((reason) => <option key={reason} value={reason}>{reason}</option>)}</select></label>
+              <label className="text-sm font-bold text-slate-700">Kıran kişi<select required disabled={quickScrapLoading} value={quickScrap.operator_personnel_id} onChange={(e) => setQuickScrap({ ...quickScrap, operator_personnel_id: e.target.value })} className="mt-1 w-full h-11 rounded-lg border border-slate-300 px-3 text-slate-900"><option value="">-- Personel seçin --</option>{quickScrapOptions.personnel.map((person) => <option key={person.id} value={person.id}>{`${person.first_name || ""} ${person.last_name || ""}`.trim()}{person.department ? ` — ${person.department}` : ""}</option>)}</select></label>
+              <label className="text-sm font-bold text-slate-700">Kırdığı tezgâh no<select required disabled={quickScrapLoading} value={quickScrap.machine_id} onChange={(e) => setQuickScrap({ ...quickScrap, machine_id: e.target.value })} className="mt-1 w-full h-11 rounded-lg border border-slate-300 px-3 text-slate-900"><option value="">-- Tezgâh seçin --</option>{quickScrapOptions.machines.map((machine) => <option key={machine.id} value={machine.id}>{machine.code} — {machine.name}</option>)}</select></label>
+              <label className="text-sm font-bold text-slate-700">İşlediği parça no<input required value={quickScrap.part_no} onChange={(e) => setQuickScrap({ ...quickScrap, part_no: e.target.value })} placeholder="Parça numarası" className="mt-1 w-full h-11 rounded-lg border border-slate-300 px-3 text-slate-900" /></label>
+            </div>
+            <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setQuickScrap(null)} className="h-11 rounded-lg bg-slate-200 px-4 font-bold text-slate-800 hover:bg-slate-300">İptal</button><button type="submit" disabled={quickScrapLoading || quickScrapSaving} className="inline-flex h-11 items-center gap-2 rounded-lg bg-orange-600 px-5 font-black text-white hover:bg-orange-700 disabled:opacity-50"><PackageX className="w-4 h-4" />{quickScrapSaving ? "Kaydediliyor..." : "1 Adet Hurdaya Ayır"}</button></div>
+          </form>
+        </div>
+      )}
       {isAdmin && (
         <FloatingAddButton label="Yeni Ürün" testid="product-fab-add" hint="Sayfanın neresinde olursanız olun yeni ürün formunu açar"
           onClick={() => openNewProduct(true)} />
