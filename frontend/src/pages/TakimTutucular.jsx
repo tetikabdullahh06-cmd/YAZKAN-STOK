@@ -134,6 +134,7 @@ export default function TakimTutucular() {
   const typeImageInputRef = useRef(null);
   const pendingTypeRef = useRef(null);
   const typePanelRef = useRef(null);
+  const auxiliaryLoadedRef = useRef(false);
 
   useEffect(() => {
     if (!activeType) return undefined;
@@ -145,9 +146,6 @@ export default function TakimTutucular() {
 
   const load = () => Promise.all([
     api.get("/toolholders").then((r) => setItems(r.data)),
-    api.get("/products").then((r) => setProducts(r.data)).catch(() => setProducts([])),
-    api.get("/machines").then((r) => setMachines(r.data)).catch(() => setMachines([])),
-    api.get("/personnel").then((r) => setPersonnel(r.data)).catch(() => setPersonnel([])),
     api.get("/toolholder-type-images").then((r) => {
       const map = {};
       (r.data?.items || []).forEach((row) => { if (row?.type_key) map[row.type_key] = row.image_url; });
@@ -155,6 +153,16 @@ export default function TakimTutucular() {
     }).catch(() => setTypeImages({})),
   ]);
   useEffect(() => { load(); }, []);
+
+  const loadAuxiliaryData = async () => {
+    if (auxiliaryLoadedRef.current) return;
+    auxiliaryLoadedRef.current = true;
+    await Promise.all([
+      api.get("/products").then((r) => setProducts(r.data)).catch(() => setProducts([])),
+      api.get("/machines").then((r) => setMachines(r.data)).catch(() => setMachines([])),
+      api.get("/personnel").then((r) => setPersonnel(r.data)).catch(() => setPersonnel([])),
+    ]);
+  };
 
   // Tip slotları: her tip için tutucu adedi, toplam stok ve sağlık dağılımı
   const typeGroups = useMemo(() => {
@@ -276,6 +284,7 @@ export default function TakimTutucular() {
   };
 
   const openNewForm = (asModal = false) => {
+    loadAuxiliaryData();
     setForm(emptyForm);
     setCatalogKind("");
     setDiamondSearch("");
@@ -313,7 +322,15 @@ export default function TakimTutucular() {
     } catch (err) { toast.error(err.response?.data?.detail || "Hata"); }
   };
 
-  const edit = (t) => { setForm({ ...emptyForm, ...t }); setCatalogKind(""); setDiamondSearch(""); setEditId(t.id); setShowForm(true); requestAnimationFrame(() => document.getElementById(`th-row-${t.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })); };
+  const edit = async (t) => {
+    loadAuxiliaryData();
+    setForm({ ...emptyForm, ...t }); setCatalogKind(""); setDiamondSearch(""); setEditId(t.id); setShowForm(true);
+    requestAnimationFrame(() => document.getElementById(`th-row-${t.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    try {
+      const { data } = await api.get(`/toolholders/${t.id}/images`);
+      setForm((current) => current.id === t.id ? { ...current, ...data } : current);
+    } catch { /* Görsel alınamazsa küçük önizleme korunur. */ }
+  };
   const applyCatalogPreset = (value) => {
     setCatalogKind(value);
     if (!value || value === "manual") return;
@@ -328,6 +345,7 @@ export default function TakimTutucular() {
   };
 
   const openStock = (holder, type) => {
+    if (type === "out") loadAuxiliaryData();
     setStockAction({ holder, type });
     setStockForm({ quantity: "", machine_id: "", personnel_id: "", supplier: "", note: "" });
   };
@@ -361,6 +379,16 @@ export default function TakimTutucular() {
   };
 
   const exportExcel = async (includeImages = true) => {
+    let fullImages = {};
+    if (includeImages) {
+      const ids = filtered.map((t) => t.id).filter(Boolean);
+      for (let i = 0; i < ids.length; i += 60) {
+        try {
+          const { data } = await api.get("/toolholders-images", { params: { ids: ids.slice(i, i + 60).join(",") } });
+          (data.items || []).forEach((row) => { fullImages[row.id] = row; });
+        } catch { /* Görseller alınamazsa küçük önizlemelerle devam edilir. */ }
+      }
+    }
     const rows = filtered.map((t) => ({
       "Tutucu Adı": t.name || "",
       "Marka": t.brand || "",
@@ -376,8 +404,8 @@ export default function TakimTutucular() {
       "Kullanılan Kesici Elmas Kodu": t.used_diamond_code || "",
       "Görsel": "",
       "Kesici Elmas Görseli": "",
-      __imageUrl: t.image_url || "",
-      __diamondImageUrl: t.diamond_image_url || "",
+      __imageUrl: fullImages[t.id]?.image_url || t.image_url || "",
+      __diamondImageUrl: fullImages[t.id]?.diamond_image_url || t.diamond_image_url || "",
     }));
     const suffix = q.trim() ? "filtreli" : "tam-liste";
     await downloadImageWorkbook({

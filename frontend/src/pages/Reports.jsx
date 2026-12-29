@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import * as XLSX from "xlsx";
 import api, { API } from "@/lib/api";
 import { toast } from "sonner";
 import {
@@ -157,6 +158,7 @@ export default function Reports() {
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [stockCountDownloading, setStockCountDownloading] = useState(false);
 
   const applyPreset = (days) => { setDateFrom(isoDay(-days)); setDateTo(isoDay(0)); };
 
@@ -185,15 +187,49 @@ export default function Reports() {
     setDownloading(false);
   };
 
+  const downloadGeneralStockCount = async () => {
+    setStockCountDownloading(true);
+    try {
+      const [productsResponse, holdersResponse] = await Promise.all([
+        api.get("/products"),
+        api.get("/toolholders"),
+      ]);
+      const productRows = (productsResponse.data || []).map((item) => ({
+        "İsim": item.name || "",
+        "Güncel Adet": item.current_stock ?? 0,
+      }));
+      const holderRows = (holdersResponse.data || []).map((item) => ({
+        "İsim": item.name || "",
+        "Güncel Adet": item.current_stock ?? 0,
+      }));
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(productRows), "Ürünler");
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(holderRows), "Takım Tutucular");
+      XLSX.writeFile(workbook, `genel-stok-sayim-${isoDay(0)}.xlsx`);
+      toast.success("Genel stok sayım Excel'i indirildi");
+    } catch {
+      toast.error("Genel stok sayım Excel'i oluşturulamadı");
+    } finally {
+      setStockCountDownloading(false);
+    }
+  };
+
   const rows = summary?.[reportType] || [];
   const sorted = [...rows].sort((a, b) => (b.qty || 0) - (a.qty || 0));
   const active = REPORT_TYPES.find((t) => t.key === reportType);
 
   return (
     <div className="space-y-6">
-      <div>
-        <div className="text-xs text-blue-400 uppercase tracking-[0.2em] font-semibold mb-2">Analiz</div>
-        <h1 className="font-display text-4xl font-black">Raporlar</h1>
+      <div className="flex items-end justify-between gap-4 flex-wrap">
+        <div>
+          <div className="text-xs text-blue-400 uppercase tracking-[0.2em] font-semibold mb-2">Analiz</div>
+          <h1 className="font-display text-4xl font-black">Raporlar</h1>
+        </div>
+        <button type="button" onClick={downloadGeneralStockCount} disabled={stockCountDownloading} data-testid="general-stock-count-download"
+          className="h-12 px-5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-white font-bold flex items-center gap-2 active:scale-95 shadow-lg shadow-cyan-900/30 disabled:opacity-50">
+          {stockCountDownloading ? <Loader2 className="w-5 h-5 animate-spin" /> : <FileDown className="w-5 h-5" />}
+          Genel Stok Sayım Raporu
+        </button>
       </div>
 
       <div className="flex gap-2 border-b border-slate-700">

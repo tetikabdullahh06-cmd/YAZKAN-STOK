@@ -3670,7 +3670,40 @@ async def import_movements(body: ImportMovementsIn, user=Depends(require_admin))
 # ==================== Tool Holders (Takım Tutucular) ====================
 @api.get("/toolholders")
 async def list_toolholders(user=Depends(get_current_user)):
-    return await db.toolholders.find({}, {"_id": 0}).sort("name", 1).to_list(2000)
+    holders = await db.toolholders.find(
+        {},
+        {"_id": 0, "image_url": 0, "diamond_image_url": 0},
+    ).sort("name", 1).to_list(2000)
+    for holder in holders:
+        holder["image_url"] = holder.pop("thumb", "") or ""
+        holder["diamond_image_url"] = holder.pop("diamond_thumb", "") or ""
+    return holders
+
+
+@api.get("/toolholders/{tid}/images")
+async def toolholder_images(tid: str, user=Depends(get_current_user)):
+    holder = await db.toolholders.find_one(
+        {"id": tid},
+        {"_id": 0, "image_url": 1, "diamond_image_url": 1},
+    )
+    if not holder:
+        raise HTTPException(status_code=404, detail="Tutucu bulunamadı")
+    return {
+        "image_url": holder.get("image_url", "") or "",
+        "diamond_image_url": holder.get("diamond_image_url", "") or "",
+    }
+
+
+@api.get("/toolholders-images")
+async def toolholder_full_images(ids: str = "", user=Depends(get_current_user)):
+    id_list = [item.strip() for item in ids.split(",") if item.strip()][:60]
+    if not id_list:
+        return {"items": []}
+    docs = await db.toolholders.find(
+        {"id": {"$in": id_list}},
+        {"_id": 0, "id": 1, "image_url": 1, "diamond_image_url": 1},
+    ).to_list(60)
+    return {"items": docs}
 
 
 @api.post("/toolholders")
