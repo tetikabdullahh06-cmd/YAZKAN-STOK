@@ -4,7 +4,7 @@ import * as XLSX from "xlsx";
 import { downloadImageWorkbook, imageExportNotice } from "@/lib/excelExport";
 import { toast } from "sonner";
 import {
-  Plus, Pencil, Trash2, Search, Wrench, ArrowDownToLine, ArrowUpFromLine,
+  Plus, Pencil, Trash2, Search, Wrench, ArrowDownToLine, ArrowUpFromLine, PackageX,
   Loader2, X, History, FileSpreadsheet, Download, Camera, Layers
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
@@ -21,6 +21,7 @@ const emptyForm = {
 };
 
 const DEFAULT_TYPES = ["BT30", "BT40", "BT50", "HSK-A63", "HSK-A100", "ER Pens Tutucu", "Shrink Fit", "Weldon", "Diğer"];
+const QUICK_SCRAP_REASONS = ["Kırıldı", "Ezildi / deforme oldu", "Aşındı", "Ölçü toleransı dışına çıktı", "Yanlış kullanım kaynaklı hasar", "Korozyon / paslanma", "Kayboldu / bulunamıyor", "Diğer"];
 
 // Tip adlarını büyük/küçük harf, fazla boşluk ve "/" çevresi farklarından bağımsız grupla.
 const typeKeyOf = (raw) => String(raw || "")
@@ -120,6 +121,8 @@ export default function TakimTutucular() {
   const [editId, setEditId] = useState(null);
   const [stockAction, setStockAction] = useState(null); // { holder, type: 'in'|'out' }
   const [stockForm, setStockForm] = useState({ quantity: "", machine_id: "", personnel_id: "", supplier: "", note: "" });
+  const [quickScrap, setQuickScrap] = useState(null);
+  const [quickScrapSaving, setQuickScrapSaving] = useState(false);
   const [saving, setSaving] = useState(false);
   const [movementsFor, setMovementsFor] = useState(null);
   const [movements, setMovements] = useState([]);
@@ -348,6 +351,39 @@ export default function TakimTutucular() {
     if (type === "out") loadAuxiliaryData();
     setStockAction({ holder, type });
     setStockForm({ quantity: "", machine_id: "", personnel_id: "", supplier: "", note: "" });
+  };
+
+  const openQuickScrap = async (holder) => {
+    await loadAuxiliaryData();
+    setQuickScrap({ holder, scrap_reason: "", operator_personnel_id: "", machine_id: "", part_no: "" });
+  };
+
+  const submitQuickScrap = async (e) => {
+    e.preventDefault();
+    if (!quickScrap?.holder) return;
+    if (!quickScrap.scrap_reason || !quickScrap.operator_personnel_id || !quickScrap.machine_id || !quickScrap.part_no.trim()) {
+      toast.error("Hurda nedeni, kıran kişi, tezgâh ve parça no zorunludur");
+      return;
+    }
+    setQuickScrapSaving(true);
+    try {
+      const holder = quickScrap.holder;
+      await api.post(`/toolholders/${holder.id}/scrap`, {
+        stock_type: "holder", tool_holder_id: holder.id, quantity: 1,
+        scrap_reason: quickScrap.scrap_reason,
+        description: "Takım Tutucular sayfasından hızlı hurda/kullanım dışı kaydı",
+        scrap_date: new Date().toISOString().slice(0, 10), location: holder.location || "",
+        machine_id: quickScrap.machine_id, operator_personnel_id: quickScrap.operator_personnel_id,
+        part_no: quickScrap.part_no.trim(), production_product: "",
+      });
+      toast.success(`${holder.name} için hızlı hurda kaydı oluşturuldu. Hurda/Kullanım Dışı sayfasından detaylandırabilirsiniz.`);
+      setQuickScrap(null);
+      await load();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Hızlı hurda kaydı oluşturulamadı");
+    } finally {
+      setQuickScrapSaving(false);
+    }
   };
 
   const submitStock = async (e) => {
@@ -704,6 +740,10 @@ export default function TakimTutucular() {
                               className="h-9 px-2 rounded-lg bg-amber-600/20 hover:bg-amber-600/40 text-amber-300 border border-amber-600/40 text-xs font-semibold flex items-center gap-1">
                               <ArrowUpFromLine className="w-3.5 h-3.5" /> Çıkış
                             </button>
+                            {Number(t.current_stock || 0) > 0 && <button onClick={() => openQuickScrap(t)} data-testid={`th-quick-scrap-${t.id}`} title="Hızlı hurda / kullanım dışı kaydı"
+                              className="h-9 px-2 rounded-lg bg-orange-600/20 hover:bg-orange-600/40 text-orange-300 border border-orange-600/40 text-xs font-semibold flex items-center gap-1">
+                              <PackageX className="w-3.5 h-3.5" /> Hurda
+                            </button>}
                           </>
                         )}
                         <button onClick={() => openMovements(t)} title="Hareketler"
@@ -841,6 +881,27 @@ export default function TakimTutucular() {
               )}
             </div>
           </div>
+        </div>
+      )}
+      {quickScrap && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="th-quick-scrap-title">
+          <form onSubmit={submitQuickScrap} className="bg-slate-900 border border-orange-700/60 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="flex items-start justify-between px-6 py-4 border-b border-slate-700">
+              <div>
+                <div className="flex items-center gap-2 text-orange-400 uppercase tracking-[0.15em] text-xs font-black"><PackageX className="w-4 h-4" /><span id="th-quick-scrap-title">Hızlı hurda / kullanım dışı</span></div>
+                <div className="font-display text-lg font-bold mt-1">{quickScrap.holder.name}</div>
+                <div className="text-xs text-slate-500 mt-1">1 adet stoktan düşülecek; kayıt Hurda/Kullanım Dışı sayfasında detaylandırılabilir.</div>
+              </div>
+              <button type="button" onClick={() => setQuickScrap(null)} className="p-2 rounded-lg hover:bg-slate-800 text-slate-400" aria-label="Hızlı hurda penceresini kapat"><X className="w-5 h-5" /></button>
+            </div>
+            <div className="p-6 space-y-4">
+              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Hurda nedeni<select required value={quickScrap.scrap_reason} onChange={(e) => setQuickScrap({ ...quickScrap, scrap_reason: e.target.value })} className="mt-2 w-full h-11 bg-slate-950 border border-slate-700 rounded-lg px-3"><option value="">-- Neden seçin --</option>{QUICK_SCRAP_REASONS.map((reason) => <option key={reason} value={reason}>{reason}</option>)}</select></label>
+              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Kıran kişi<select required value={quickScrap.operator_personnel_id} onChange={(e) => setQuickScrap({ ...quickScrap, operator_personnel_id: e.target.value })} className="mt-2 w-full h-11 bg-slate-950 border border-slate-700 rounded-lg px-3"><option value="">-- Personel seçin --</option>{personnel.map((person) => <option key={person.id} value={person.id}>{`${person.first_name || ""} ${person.last_name || ""}`.trim()}{person.department ? ` — ${person.department}` : ""}</option>)}</select></label>
+              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Kırdığı tezgâh no<select required value={quickScrap.machine_id} onChange={(e) => setQuickScrap({ ...quickScrap, machine_id: e.target.value })} className="mt-2 w-full h-11 bg-slate-950 border border-slate-700 rounded-lg px-3"><option value="">-- Tezgâh seçin --</option>{machines.map((machine) => <option key={machine.id} value={machine.id}>{machine.code} — {machine.name}</option>)}</select></label>
+              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">İşlediği parça no<input required value={quickScrap.part_no} onChange={(e) => setQuickScrap({ ...quickScrap, part_no: e.target.value })} placeholder="Parça numarası" className="mt-2 w-full h-11 bg-slate-950 border border-slate-700 rounded-lg px-3" /></label>
+              <div className="flex gap-3 pt-2"><button type="submit" disabled={quickScrapSaving} className="h-11 px-5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-bold flex items-center gap-2 disabled:opacity-50"><PackageX className="w-4 h-4" />{quickScrapSaving ? "Kaydediliyor..." : "1 Adet Hurdaya Ayır"}</button><button type="button" onClick={() => setQuickScrap(null)} className="h-11 px-5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white">İptal</button></div>
+            </div>
+          </form>
         </div>
       )}
       {showImport && <ToolHolderImport onClose={() => setShowImport(false)} onCommitted={load} />}
