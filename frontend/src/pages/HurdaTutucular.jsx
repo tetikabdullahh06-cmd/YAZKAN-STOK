@@ -134,12 +134,23 @@ export default function HurdaTutucular() {
         legacyRequest(api.get("/movements?type=scrap&limit=500")).catch((error) => ({ error })),
       ]);
       const [holdersResponse, productsResponse, scrapsResponse, personnelResponse, machinesResponse, holderMovementsResponse, productMovementsResponse] = results;
-      if (holdersResponse.data) setHolders(holdersResponse.data || []);
-      if (productsResponse.data) setProducts(productsResponse.data || []);
-      if (scrapsResponse.data) {
-        const current = scrapsResponse.data || [];
+      const asList = (response) => {
+        const data = response?.data;
+        if (Array.isArray(data)) return data;
+        if (Array.isArray(data?.items)) return data.items;
+        if (Array.isArray(data?.data)) return data.data;
+        return [];
+      };
+      const holderList = asList(holdersResponse);
+      const productList = asList(productsResponse);
+      const current = asList(scrapsResponse);
+      const holderMovementList = asList(holderMovementsResponse);
+      const productMovementList = asList(productMovementsResponse);
+      if (holdersResponse.data) setHolders(holderList);
+      if (productsResponse.data) setProducts(productList);
+      {
         const known = new Set(current.map((item) => String(item.id)));
-        const legacyHolderScraps = (holderMovementsResponse.data || [])
+        const legacyHolderScraps = holderMovementList
           .filter((item) => !known.has(String(item.scrap_id || item.id)))
           .map((item) => ({
             ...item,
@@ -152,7 +163,7 @@ export default function HurdaTutucular() {
             operator_name: item.operator_name || item.user_name || "",
             stock_type: "holder",
           }));
-        const legacyProductScraps = (productMovementsResponse.data || [])
+        const legacyProductScraps = productMovementList
           .filter((item) => !known.has(String(item.scrap_id || item.id)))
           .map((item) => ({
             ...item,
