@@ -120,14 +120,18 @@ export default function HurdaTutucular() {
   const load = async () => {
     setLoading(true);
     try {
+      const legacyRequest = (request) => Promise.race([
+        request,
+        new Promise((resolve) => setTimeout(() => resolve({ error: { message: "Eski hareket geçmişi zaman aşımına uğradı" } }), 8000)),
+      ]);
       const results = await Promise.all([
         api.get("/toolholders").catch((error) => ({ error })),
         api.get("/products").catch((error) => ({ error })),
         api.get("/toolholder-scraps").catch((error) => ({ error })),
         api.get("/personnel").catch((error) => ({ error })),
         api.get("/machines").catch((error) => ({ error })),
-        api.get("/toolholder-movements?type=scrap&limit=500").catch((error) => ({ error })),
-        api.get("/movements?type=scrap&limit=500").catch((error) => ({ error })),
+        legacyRequest(api.get("/toolholder-movements?type=scrap&limit=500")).catch((error) => ({ error })),
+        legacyRequest(api.get("/movements?type=scrap&limit=500")).catch((error) => ({ error })),
       ]);
       const [holdersResponse, productsResponse, scrapsResponse, personnelResponse, machinesResponse, holderMovementsResponse, productMovementsResponse] = results;
       if (holdersResponse.data) setHolders(holdersResponse.data || []);
