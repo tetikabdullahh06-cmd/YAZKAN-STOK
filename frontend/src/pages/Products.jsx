@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import * as XLSX from "xlsx";
 import { downloadImageWorkbook, imageExportNotice } from "@/lib/excelExport";
 import api, { formatApiErrorDetail } from "@/lib/api";
@@ -62,7 +61,6 @@ const CAT_TONES = [
 
 export default function Products() {
   const { isAdmin } = useAuth();
-  const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [q, setQ] = useState("");
@@ -427,7 +425,7 @@ export default function Products() {
     setQuickScrapSaving(true);
     try {
       const product = quickScrap.product;
-      const response = await api.post(`/products/${product.id}/scrap`, {
+      await api.post(`/products/${product.id}/scrap`, {
         stock_type: "product", product_id: product.id, quantity: 1,
         scrap_reason: quickScrap.scrap_reason,
         description: "Ürünler sayfasından hızlı hurda/kullanım dışı kaydı",
@@ -438,7 +436,6 @@ export default function Products() {
       toast.success(`${product.name} için hızlı hurda kaydı oluşturuldu. Hurda/Kullanım Dışı sayfasından detaylandırabilirsiniz.`);
       setQuickScrap(null);
       await load();
-      if (response.data?.scrap?.id) navigate("/hurda-tutucular");
     } catch (e) {
       toast.error(formatApiErrorDetail(e.response?.data?.detail) || "Hızlı hurda kaydı oluşturulamadı");
     } finally {
