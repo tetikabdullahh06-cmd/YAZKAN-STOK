@@ -62,6 +62,7 @@ const CAT_TONES = [
 export default function Products() {
   const { isAdmin } = useAuth();
   const [items, setItems] = useState([]);
+  const [exportingExcel, setExportingExcel] = useState(false);
   const [suppliers, setSuppliers] = useState([]);
   const [q, setQ] = useState("");
   const [columnFilters, setColumnFilters] = useState({ code: "", name: "", category: "", brand: "", supplier: "", location: "", stock: "all" });
@@ -217,53 +218,62 @@ export default function Products() {
   };
   
   const exportExcel = async (includeImages = true) => {
+    if (exportingExcel) return;
     if (!filtered.length) {
       toast.info("Dışa aktarılacak ürün bulunamadı");
       return;
     }
-
-    // Listede küçük önizleme var; Excel'e aktarırken ürünlerin gerçek görselleri toplu çekilir.
-    let fullImages = {};
-    if (includeImages) {
-      const ids = filtered.map((p) => p.id).filter(Boolean);
-      for (let i = 0; i < ids.length; i += 40) {
-        try {
-          const { data } = await api.get("/products-images", { params: { ids: ids.slice(i, i + 40).join(",") } });
-          (data.items || []).forEach((row) => { fullImages[row.id] = row; });
-        } catch { /* görsel alınamazsa önizleme ile devam edilir */ }
+    setExportingExcel(true);
+    try {
+      // Listede küçük önizleme var; Excel'e aktarırken ürünlerin gerçek görselleri toplu çekilir.
+      let fullImages = {};
+      if (includeImages) {
+        const ids = filtered.map((p) => p.id).filter(Boolean);
+        for (let i = 0; i < ids.length; i += 40) {
+          try {
+            const { data } = await api.get("/products-images", { params: { ids: ids.slice(i, i + 40).join(",") } });
+            (data.items || []).forEach((row) => { fullImages[row.id] = row; });
+          } catch { /* görsel alınamazsa önizleme ile devam edilir */ }
+        }
       }
+
+      const rows = filtered.map((p) => ({
+        "Kod": p.code || "",
+        "Ürün Adı": p.name || "",
+        "Kategori": p.category || "",
+        "Birim": p.unit || "",
+        "Marka": p.brand || "",
+        "Tedarikçi": p.supplier_name || "",
+        "Kalite": p.quality || "",
+        "Kesme Hızı": p.cutting_speed || "",
+        "Devir": p.spindle_speed || "",
+        "İlerleme": p.feed_rate || "",
+        "Konum": p.location || "",
+        "Minimum Stok": p.min_stock ?? 0,
+        "Mevcut Stok": p.current_stock ?? 0,
+        "Bilemede": p.in_sharpening ?? 0,
+        "Özel Takım": p.is_special ? "Evet" : "Hayır",
+        "Kullanılan Kesici Elmas Kodu": p.used_diamond_code || "",
+        "Görsel": "",
+        __imageUrl: (fullImages[p.id] && fullImages[p.id].image_url) || p.image_url || "",
+      }));
+      const filename = `YAZKAN-urunler-${includeImages ? "resimli" : "resimsiz"}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+
+      if (includeImages) {
+        await downloadImageWorkbook({ sheetName: "Ürünler", rows, imageKey: "Görsel", imageSourceKey: "__imageUrl", filename, includeImages: true });
+      } else {
+        const worksheet = XLSX.utils.json_to_sheet(rows.map(({ __imageUrl, "Görsel": _image, ...row }) => row));
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Ürünler");
+        XLSX.writeFile(workbook, filename);
+      }
+      toast.success(`${rows.length} ürün ${includeImages ? "resimli" : "resimsiz"} Excel'e aktarıldı`);
+    } catch (error) {
+      console.error("Ürünler Excel dışa aktarma hatası", error);
+      toast.error("Excel dosyası oluşturulamadı. Lütfen tekrar deneyin.");
+    } finally {
+      setExportingExcel(false);
     }
-
-    const rows = filtered.map((p) => ({
-      "Kod": p.code || "",
-      "Ürün Adı": p.name || "",
-      "Kategori": p.category || "",
-      "Birim": p.unit || "",
-      "Marka": p.brand || "",
-      "Tedarikçi": p.supplier_name || "",
-      "Kalite": p.quality || "",
-      "Kesme Hızı": p.cutting_speed || "",
-      "Devir": p.spindle_speed || "",
-      "İlerleme": p.feed_rate || "",
-      "Konum": p.location || "",
-      "Minimum Stok": p.min_stock ?? 0,
-      "Mevcut Stok": p.current_stock ?? 0,
-      "Bilemede": p.in_sharpening ?? 0,
-      "Özel Takım": p.is_special ? "Evet" : "Hayır",
-      "Kullanılan Kesici Elmas Kodu": p.used_diamond_code || "",
-      "Görsel": "",
-      __imageUrl: (fullImages[p.id] && fullImages[p.id].image_url) || p.image_url || "",
-    }));
-
-    await downloadImageWorkbook({
-      sheetName: "Ürünler",
-      rows,
-      imageKey: "Görsel",
-      imageSourceKey: "__imageUrl",
-      filename: `YAZKAN-urunler-${includeImages ? "resimli" : "resimsiz"}-${new Date().toISOString().slice(0, 10)}.xlsx`,
-      includeImages,
-    });
-    toast.success(`${rows.length} ürün ${includeImages ? "resimli" : "resimsiz"} Excel'e aktarıldı`);
   };
 
   const downloadImportTemplate = () => {
@@ -567,13 +577,13 @@ export default function Products() {
               </button>
         </>
       )}
-      <button onClick={() => exportExcel(true)} data-testid="product-export-image-btn"
-        className="products-toolbar-btn h-12 lg:h-14 px-3 lg:px-5 rounded-lg bg-emerald-700 hover:bg-emerald-600 border border-emerald-600 text-white font-semibold flex items-center gap-2 active:scale-95">
-        <FileSpreadsheet className="w-5 h-5" /> Resimli Excel
+      <button onClick={() => exportExcel(true)} disabled={exportingExcel} data-testid="product-export-image-btn"
+        className="products-toolbar-btn h-12 lg:h-14 px-3 lg:px-5 rounded-lg bg-emerald-700 hover:bg-emerald-600 border border-emerald-600 text-white font-semibold flex items-center gap-2 active:scale-95 shadow-lg shadow-emerald-900/20 disabled:opacity-50 disabled:cursor-wait">
+        <FileSpreadsheet className="w-5 h-5" /> {exportingExcel ? "Excel hazırlanıyor..." : "Resimli Excel"}
       </button>
-      <button onClick={() => exportExcel(false)} data-testid="product-export-plain-btn"
-        className="products-toolbar-btn h-12 lg:h-14 px-3 lg:px-5 rounded-lg bg-slate-700 hover:bg-slate-600 border border-slate-600 text-white font-semibold flex items-center gap-2 active:scale-95">
-        <FileSpreadsheet className="w-5 h-5" /> Resimsiz Excel
+      <button onClick={() => exportExcel(false)} disabled={exportingExcel} data-testid="product-export-plain-btn"
+        className="products-toolbar-btn h-12 lg:h-14 px-3 lg:px-5 rounded-lg bg-slate-700 hover:bg-slate-600 border border-slate-600 text-white font-semibold flex items-center gap-2 active:scale-95 disabled:opacity-50 disabled:cursor-wait">
+        <FileSpreadsheet className="w-5 h-5" /> {exportingExcel ? "Excel hazırlanıyor..." : "Resimsiz Excel"}
       </button>
     </div>
   </div>
