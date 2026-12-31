@@ -21,6 +21,7 @@ const emptyForm = { code: "", name: "", category: "Kesici Uç", unit: "adet", mi
 const DEFAULT_CATS = ["Kesici Uç", "Matkap", "Kater", "Apparat", "Ölçüm Aleti", "Diğer"];
 const CATS_STORAGE_KEY = "cnc_extra_categories";
 const QUICK_SCRAP_REASONS = ["Kırıldı", "Ezildi / deforme oldu", "Aşındı", "Ölçü toleransı dışına çıktı", "Yanlış kullanım kaynaklı hasar", "Korozyon / paslanma", "Kayboldu / bulunamıyor", "Diğer"];
+const MAX_EMBEDDED_EXPORT_IMAGES = 60;
 const localDate = () => {
   const date = new Date();
   const offset = date.getTimezoneOffset();
@@ -231,13 +232,18 @@ export default function Products() {
         const ids = filtered.map((p) => p.id).filter(Boolean);
         for (let i = 0; i < ids.length; i += 40) {
           try {
-            const { data } = await api.get("/products-images", { params: { ids: ids.slice(i, i + 40).join(",") } });
+            const { data } = await api.get("/products-images", { params: { ids: ids.slice(i, i + 40).join(",") }, timeout: 15000 });
             (data.items || []).forEach((row) => { fullImages[row.id] = row; });
           } catch { /* görsel alınamazsa önizleme ile devam edilir */ }
         }
       }
 
-      const rows = filtered.map((p) => ({
+      let embeddedImageCount = 0;
+      const rows = filtered.map((p) => {
+        const imageUrl = (fullImages[p.id] && fullImages[p.id].image_url) || p.image_url || "";
+        const canEmbedImage = !includeImages || !imageUrl.startsWith("data:image/") || embeddedImageCount < MAX_EMBEDDED_EXPORT_IMAGES;
+        if (includeImages && imageUrl.startsWith("data:image/") && canEmbedImage) embeddedImageCount += 1;
+        return {
         "Kod": p.code || "",
         "Ürün Adı": p.name || "",
         "Kategori": p.category || "",
@@ -255,8 +261,9 @@ export default function Products() {
         "Özel Takım": p.is_special ? "Evet" : "Hayır",
         "Kullanılan Kesici Elmas Kodu": p.used_diamond_code || "",
         "Görsel": "",
-        __imageUrl: (fullImages[p.id] && fullImages[p.id].image_url) || p.image_url || "",
-      }));
+        __imageUrl: canEmbedImage ? imageUrl : "",
+        };
+      });
       const filename = `YAZKAN-urunler-${includeImages ? "resimli" : "resimsiz"}-${new Date().toISOString().slice(0, 10)}.xlsx`;
 
       if (includeImages) {
@@ -267,7 +274,7 @@ export default function Products() {
         XLSX.utils.book_append_sheet(workbook, worksheet, "Ürünler");
         XLSX.writeFile(workbook, filename);
       }
-      toast.success(`${rows.length} ürün ${includeImages ? "resimli" : "resimsiz"} Excel'e aktarıldı`);
+      toast.success(`${rows.length} ürün ${includeImages ? "resimli" : "resimsiz"} Excel'e aktarıldı${embeddedImageCount >= MAX_EMBEDDED_EXPORT_IMAGES ? ` (en fazla ${MAX_EMBEDDED_EXPORT_IMAGES} görsel gömüldü)` : ""}`);
     } catch (error) {
       console.error("Ürünler Excel dışa aktarma hatası", error);
       toast.error("Excel dosyası oluşturulamadı. Lütfen tekrar deneyin.");
